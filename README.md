@@ -28,6 +28,23 @@ A Chrome extension for collecting images from web pages by dragging and dropping
 5. `gallery.html` and `gallery.js` display the collected images and provide selection, removal, and download controls.
 6. For multiple images, `gallery.js` uses JSZip to create a ZIP archive.
 
+```text
+Web page
+   |
+   +-- content.js + style.css
+   |      Detect the drag and display the drop area
+   |
+   v
+background.js
+   |
+   +-- chrome.storage.local
+   |      Store collected image records
+   |
+   v
+gallery.html + gallery.js
+          Display, select, remove, and export images
+```
+
 ## Screenshots / لقطات الشاشة
 
 ### 1. Drag-and-Drop Capture / التقاط الصور بالسحب والإفلات
@@ -49,23 +66,6 @@ A Chrome extension for collecting images from web pages by dragging and dropping
 **English:** This screenshot shows the gallery page displaying the collected images. You can preview, select, or remove images, download one image individually, or export multiple images as a single ZIP archive.
 
 **العربية:** توضح الصورة صفحة المعرض التي تعرض الصور المجمعة, تظهر مباشرة بعد عمل Drag & Drop لاي صوة. يمكنك معاينة الصور أو تحديدها أو إزالتها، وتنزيل صورة منفردة أو تصدير عدة صور في ملف ZIP واحد.
-
-```text
-Web page
-   |
-   +-- content.js + style.css
-   |      Detect the drag and display the drop area
-   |
-   v
-background.js
-   |
-   +-- chrome.storage.local
-   |      Store collected image records
-   |
-   v
-gallery.html + gallery.js
-          Display, select, remove, and export images
-```
 
 ## Project Structure
 

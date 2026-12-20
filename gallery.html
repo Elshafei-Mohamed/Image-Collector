@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Image Collector — Workspace</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #090a0c;
+        --surface: #111215;
+        --surface-elevated: #16181d;
+        --surface-hover: #1c1e24;
+        --border-subtle: rgba(255, 255, 255, 0.06);
+        --border-strong: rgba(255, 255, 255, 0.12);
+        --text-main: #f4f4f6;
+        --text-muted: #8b8d98;
+        --text-dim: #5c5e69;
+        --amber: #d97706;
+        --amber-light: #fbbf24;
+        --success: #10b981;
+        --danger: #ef4444;
+        --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family:
+          "Plus Jakarta Sans",
+          -apple-system,
+          BlinkMacSystemFont,
+          sans-serif;
+        background-color: var(--bg);
+        color: var(--text-main);
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        padding-bottom: 56px;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* ---- Header ---- */
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: rgba(9, 10, 12, 0.82);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border-bottom: 1px solid var(--border-subtle);
+        padding: 0 28px;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .header-left {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .brand-mark {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .brand-icon-box {
+        width: 28px;
+        height: 28px;
+        background: var(--surface-elevated);
+        border: 1px solid var(--border-strong);
+        border-radius: 7px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-main);
+      }
+
+      .brand-title {
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .dev-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: rgba(217, 119, 6, 0.08);
+        border: 1px solid rgba(217, 119, 6, 0.2);
+        padding: 4px 11px;
+        border-radius: 6px;
+        text-decoration: none;
+        transition: all 0.2s var(--ease);
+      }
+
+      .dev-chip:hover {
+        background: rgba(217, 119, 6, 0.14);
+        border-color: rgba(217, 119, 6, 0.4);
+      }
+
+      .dev-name {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--amber-light);
+        letter-spacing: 0.01em;
+      }
+
+      .dev-role {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: rgba(217, 119, 6, 0.6);
+      }
+
+      .pulse-dot {
+        width: 5px;
+        height: 5px;
+        background: var(--amber);
+        border-radius: 50%;
+        box-shadow: 0 0 6px var(--amber);
+      }
+
+      /* ---- Buttons ---- */
+      .header-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .btn {
+        font-family: inherit;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 13px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.18s var(--ease);
+        border: 1px solid transparent;
+        outline: none;
+      }
+
+      .btn:active {
+        transform: scale(0.97);
+      }
+
+      .btn-neutral {
+        background: var(--surface);
+        border-color: var(--border-subtle);
+        color: var(--text-muted);
+      }
+      .btn-neutral:hover {
+        background: var(--surface-hover);
+        color: var(--text-main);
+        border-color: var(--border-strong);
+      }
+
+      .btn-primary {
+        background: var(--text-main);
+        color: var(--bg);
+        border-color: var(--text-main);
+      }
+      .btn-primary:hover {
+        background: #e4e4e7;
+      }
+
+      .btn-accent {
+        background: rgba(217, 119, 6, 0.12);
+        border-color: rgba(217, 119, 6, 0.3);
+        color: var(--amber-light);
+        display: none;
+      }
+      .btn-accent:hover {
+        background: rgba(217, 119, 6, 0.2);
+      }
+
+      .btn-ghost-danger {
+        background: transparent;
+        color: var(--text-dim);
+      }
+      .btn-ghost-danger:hover {
+        background: rgba(239, 68, 68, 0.08);
+        color: var(--danger);
+        border-color: rgba(239, 68, 68, 0.2);
+      }
+
+      /* ---- Meta Bar ---- */
+      .meta-bar {
+        padding: 14px 28px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11.5px;
+        color: var(--text-dim);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.025);
+      }
+
+      .meta-counter {
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 10.5px;
+        color: var(--text-muted);
+      }
+
+      /* ---- Grid ---- */
+      .gallery-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 14px;
+        padding: 20px 28px;
+        flex: 1;
+      }
+
+      /* ---- Card ---- */
+      .image-card {
+        background: var(--surface);
+        border: 1px solid var(--border-subtle);
+        border-radius: 10px;
+        overflow: hidden;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        transition: all 0.22s var(--ease);
+      }
+
+      .image-card:hover {
+        border-color: var(--border-strong);
+        transform: translateY(-2px);
+        box-shadow: 0 12px 24px -10px rgba(0, 0, 0, 0.6);
+      }
+
+      .image-card.selected {
+        border-color: var(--amber);
+        box-shadow:
+          0 0 0 1px var(--amber),
+          0 12px 24px -10px rgba(0, 0, 0, 0.6);
+      }
+
+      .card-top-controls {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        right: 8px;
+        display: flex;
+        justify-content: space-between;
+        z-index: 10;
+        pointer-events: none;
+      }
+
+      .action-btn-circle {
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        background: rgba(10, 11, 14, 0.75);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-muted);
+        cursor: pointer;
+        pointer-events: auto;
+        transition: all 0.15s var(--ease);
+      }
+
+      .action-btn-circle:hover {
+        color: var(--text-main);
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      .btn-trash:hover {
+        background: var(--danger) !important;
+        border-color: var(--danger) !important;
+        color: #fff !important;
+      }
+
+      .action-checkbox.checked {
+        background: var(--amber) !important;
+        border-color: var(--amber) !important;
+        color: #fff !important;
+      }
+
+      .card-viewport {
+        width: 100%;
+        height: 160px;
+        background: #0d0e11;
+        overflow: hidden;
+        cursor: pointer;
+      }
+
+      .card-viewport img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transition: transform 0.4s var(--ease);
+      }
+
+      .image-card:hover .card-viewport img {
+        transform: scale(1.05);
+      }
+
+      .card-footer-panel {
+        padding: 9px 12px;
+        background: var(--surface);
+        border-top: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .card-source-domain {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--text-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        direction: ltr;
+        text-align: right;
+      }
+
+      .btn-download-icon {
+        background: transparent;
+        border: 1px solid var(--border-subtle);
+        color: var(--text-muted);
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: all 0.15s ease;
+      }
+
+      .btn-download-icon:hover {
+        background: var(--surface-hover);
+        color: var(--text-main);
+        border-color: var(--border-strong);
+      }
+
+      /* ---- Toast ---- */
+      #toast {
+        position: fixed;
+        bottom: 68px;
+        left: 50%;
+        transform: translateX(-50%) translateY(16px);
+        background: var(--surface-elevated);
+        border: 1px solid var(--border-strong);
+        color: var(--text-main);
+        padding: 8px 18px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 600;
+        box-shadow: 0 16px 32px rgba(0, 0, 0, 0.6);
+        opacity: 0;
+        pointer-events: none;
+        transition: all 0.26s var(--ease);
+        z-index: 100;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        white-space: nowrap;
+      }
+
+      #toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      /* ---- Empty State ---- */
+      .empty-viewport {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 55vh;
+        text-align: center;
+        gap: 10px;
+      }
+
+      .empty-glyph {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-dim);
+        margin-bottom: 4px;
+      }
+
+      .empty-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+      .empty-sub {
+        font-size: 11px;
+        color: var(--text-dim);
+      }
+
+      /* ---- Fixed Footer ---- */
+      footer {
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        height: 44px;
+        background: rgba(9, 10, 12, 0.88);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border-top: 1px solid var(--border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 28px;
+        z-index: 50;
+      }
+
+      .footer-left {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+      }
+
+      .footer-left span {
+        color: var(--text-dim);
+      }
+
+      .footer-dev-name {
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--amber-light);
+        text-decoration: none;
+        letter-spacing: 0.01em;
+        transition: color 0.15s ease;
+      }
+
+      .footer-dev-name:hover {
+        color: #fff;
+      }
+
+      .footer-right {
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 9.5px;
+        color: var(--text-dim);
+        letter-spacing: 0.08em;
+      }
+    </style>
+  </head>
+  <body>
+    <header
+      style="display: flex; align-items: center; justify-content: space-between"
+    >
+      <div class="header-left">
+        <div class="brand-mark">
+          <div class="brand-icon-box">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+          </div>
+          <span class="brand-title">Image Collector</span>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <button class="btn btn-neutral" id="btnToggleAll">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <span id="btnToggleAllText">تحديد الكل</span>
+        </button>
+
+        <button class="btn btn-accent" id="btnSel">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>تحميل المحدد (<span id="selCount">0</span>)</span>
+        </button>
+
+        <button class="btn btn-primary" id="btnAll">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
+            />
+            <line x1="12" y1="11" x2="12" y2="17" />
+            <polyline points="9 14 12 17 15 14" />
+          </svg>
+          <span>تصدير الكل ZIP</span>
+        </button>
+
+        <button class="btn btn-ghost-danger" id="btnClear" title="مسح الجلسة">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <polyline points="3 6 5 6 21 6" />
+            <path
+              d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"
+            />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="meta-bar" id="metaBar"></div>
+    <div id="galleryContainer"></div>
+
+    <div id="toast">
+      <svg
+        width="13"
+        height="13"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <polyline points="20 6 9 17 4 12" />
+      </svg>
+      <span id="toastMsg">تم الإجراء</span>
+    </div>
+
+    <footer
+      style="display: flex; align-items: center; justify-content: space-between"
+    >
+      <div class="div"></div>
+      <div class="footer-left" dir="ltr">
+        <span style="color: white">Built by</span>
+        <a
+          href="https://1.elshafeimohamed2005.workers.dev/"
+          target="_blank"
+          class="footer-dev-name"
+          >Elshafei Mohamed</a
+        >
+        <span style="color: white">/ Software Developer</span>
+      </div>
+      <div class="footer-right">SESSION ACTIVE</div>
+    </footer>
+
+    <script src="jszip.min.js"></script>
+    <script src="gallery.js"></script>
+  </body>
+</html>

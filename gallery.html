@@ -230,11 +230,14 @@
         background: var(--surface);
         border: 1px solid var(--border-subtle);
         border-radius: 10px;
-        overflow: hidden;
+        overflow: visible;
         position: relative;
         display: flex;
         flex-direction: column;
         transition: all 0.22s var(--ease);
+      }
+      .image-card.dropdown-open {
+        z-index: 60;
       }
 
       .image-card:hover {
@@ -300,6 +303,97 @@
         background: #0d0e11;
         overflow: hidden;
         cursor: pointer;
+        border-radius: 9px 9px 0 0;
+        position: relative;
+      }
+
+      .video-poster-fallback {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #12141a 0%, #0b0c10 100%);
+        color: var(--text-dim);
+      }
+
+      .video-play-badge {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: rgba(8, 9, 12, 0.72);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        color: var(--text-main);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        transition: transform 0.18s var(--ease), border-color 0.18s var(--ease);
+      }
+      .image-card:hover .video-play-badge {
+        transform: translate(-50%, -50%) scale(1.08);
+        border-color: var(--amber);
+        color: var(--amber-light);
+      }
+
+      .video-duration-badge {
+        position: absolute;
+        bottom: 8px;
+        left: 8px;
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 10px;
+        font-weight: 500;
+        color: #fff;
+        background: rgba(8, 9, 12, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        padding: 2px 6px;
+        border-radius: 4px;
+        pointer-events: none;
+        direction: ltr;
+      }
+
+      .video-meta-badge {
+        position: absolute;
+        bottom: 8px;
+        right: 8px;
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 9.5px;
+        font-weight: 600;
+        color: #6ee7b7;
+        background: rgba(6, 78, 59, 0.82);
+        border: 1px solid rgba(16, 185, 129, 0.35);
+        padding: 2px 6px;
+        border-radius: 4px;
+        pointer-events: none;
+        direction: ltr;
+      }
+      .video-meta-badge.warn {
+        color: #fca5a5;
+        background: rgba(127, 29, 29, 0.82);
+        border-color: rgba(239, 68, 68, 0.4);
+      }
+      .video-meta-badge.silent {
+        color: #fcd34d;
+        background: rgba(120, 53, 15, 0.82);
+        border-color: rgba(245, 158, 11, 0.4);
+      }
+      .video-meta-badge.info {
+        color: #93c5fd;
+        background: rgba(30, 58, 138, 0.82);
+        border-color: rgba(59, 130, 246, 0.4);
+      }
+
+      .lightbox-video {
+        max-width: 100%;
+        max-height: 100%;
+        border-radius: 6px;
+        background: #000;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
       }
 
       .card-viewport img {
@@ -466,6 +560,241 @@
         color: var(--text-dim);
         letter-spacing: 0.08em;
       }
+
+      /* ---- Custom Quality Dropdown ---- */
+      .quality-dropdown {
+        position: relative;
+        flex-shrink: 0;
+        direction: ltr;
+      }
+
+      .quality-trigger {
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--amber-light);
+        background: rgba(217, 119, 6, 0.1);
+        border: 1px solid rgba(217, 119, 6, 0.28);
+        border-radius: 6px;
+        padding: 3px 7px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s var(--ease);
+      }
+      .quality-trigger:hover,
+      .quality-dropdown.open .quality-trigger {
+        background: rgba(217, 119, 6, 0.18);
+        border-color: var(--amber);
+      }
+      .quality-trigger svg {
+        transition: transform 0.12s var(--ease);
+        opacity: 0.8;
+      }
+      .quality-dropdown.open .quality-trigger svg {
+        transform: rotate(180deg);
+      }
+
+      .quality-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        left: 0;
+        min-width: 210px;
+        background: var(--surface-elevated);
+        border: 1px solid var(--border-strong);
+        border-radius: 8px;
+        padding: 4px;
+        box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
+        z-index: 70;
+        opacity: 0;
+        transform: translateY(-4px) scale(0.98);
+        pointer-events: none;
+        transition: opacity 0.12s var(--ease), transform 0.12s var(--ease);
+      }
+      .quality-dropdown.open .quality-menu {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        pointer-events: auto;
+      }
+
+      .quality-option {
+        width: 100%;
+        background: transparent;
+        border: none;
+        color: var(--text-main);
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 10.5px;
+        padding: 7px 9px;
+        border-radius: 5px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        text-align: left;
+        white-space: nowrap;
+        transition: background 0.12s ease;
+      }
+      .quality-option:hover {
+        background: var(--surface-hover);
+      }
+      .quality-option.selected {
+        background: rgba(217, 119, 6, 0.14);
+        color: var(--amber-light);
+      }
+      .quality-option-check {
+        width: 12px;
+        height: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--amber-light);
+        flex-shrink: 0;
+      }
+
+      /* ---- Lightbox ---- */
+      .lightbox-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 200;
+        background: rgba(5, 6, 8, 0.92);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+      .lightbox-overlay.open {
+        display: flex;
+      }
+
+      .lightbox-topbar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 56px;
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 210;
+        background: linear-gradient(to bottom, rgba(5, 6, 8, 0.85), transparent);
+      }
+
+      .lightbox-meta {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        direction: ltr;
+      }
+
+      .lightbox-counter {
+        font-family: "IBM Plex Mono", monospace;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-main);
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border-subtle);
+        padding: 4px 10px;
+        border-radius: 6px;
+      }
+
+      .lightbox-domain {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-muted);
+      }
+
+      .lightbox-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .lightbox-btn {
+        font-family: inherit;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 7px;
+        background: rgba(17, 18, 21, 0.85);
+        border: 1px solid var(--border-strong);
+        color: var(--text-main);
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        transition: all 0.15s var(--ease);
+      }
+      .lightbox-btn:hover {
+        background: var(--surface-hover);
+        border-color: rgba(255, 255, 255, 0.25);
+      }
+
+      .lightbox-close {
+        width: 34px;
+        padding: 0;
+        justify-content: center;
+      }
+
+      .lightbox-stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 52px 64px 20px;
+      }
+
+      .lightbox-img {
+        max-width: 100%;
+        max-height: 100%;
+        object-fit: contain;
+        border-radius: 6px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+        user-select: none;
+      }
+
+      .lightbox-nav {
+        position: fixed;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 42px;
+        height: 42px;
+        border-radius: 50%;
+        background: rgba(17, 18, 21, 0.8);
+        border: 1px solid var(--border-strong);
+        color: var(--text-main);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        z-index: 210;
+        transition: all 0.15s var(--ease);
+      }
+      .lightbox-nav:hover {
+        background: var(--surface-hover);
+        border-color: var(--amber);
+        color: var(--amber-light);
+      }
+      .lightbox-nav.prev {
+        left: 20px;
+      }
+      .lightbox-nav.next {
+        right: 20px;
+      }
+      .lightbox-nav:disabled {
+        opacity: 0.25;
+        cursor: default;
+        pointer-events: none;
+      }
     </style>
   </head>
   <body>
@@ -606,6 +935,42 @@
       <div class="footer-right">SESSION ACTIVE</div>
     </footer>
 
+    <div class="lightbox-overlay" id="lightbox" role="dialog" aria-modal="true" aria-label="Image preview">
+      <div class="lightbox-topbar">
+        <div class="lightbox-meta">
+          <span class="lightbox-counter" id="lightboxCounter">1 / 1</span>
+          <span class="lightbox-domain" id="lightboxDomain"></span>
+        </div>
+        <div class="lightbox-actions">
+          <button class="lightbox-btn" id="lightboxDownload" title="تحميل الصورة">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>تحميل</span>
+          </button>
+          <button class="lightbox-btn lightbox-close" id="lightboxClose" title="إغلاق (Esc)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <button class="lightbox-nav prev" id="lightboxPrev" title="السابق (Left)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+
+      <div class="lightbox-stage" id="lightboxStage">
+        <img class="lightbox-img" id="lightboxImg" src="" alt="" referrerpolicy="no-referrer" />
+        <video class="lightbox-video" id="lightboxVideo" controls preload="metadata" style="display: none;"></video>
+        <audio id="lightboxAudio" preload="metadata" style="display: none;"></audio>
+      </div>
+
+      <button class="lightbox-nav next" id="lightboxNext" title="التالي (Right)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+
+    <script src="lib/media-utils.js"></script>
+    <script src="lib/media-identity-resolver.js"></script>
+    <script src="lib/mediabunny.cjs"></script>
+    <script src="lib/stream-pipeline.js"></script>
     <script src="jszip.min.js"></script>
     <script src="gallery.js"></script>
   </body>

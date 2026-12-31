@@ -7,32 +7,6 @@
   100% { transform: translate(-50%, -50%) scale(1) rotate(360deg); }
 }
 
-@keyframes containerEntrance {
-  0% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.88);
-    filter: blur(6px);
-  }
-  100% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-    filter: blur(0px);
-  }
-}
-
-@keyframes containerExit {
-  0% {
-    opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
-    filter: blur(0px);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(0.92);
-    filter: blur(4px);
-  }
-}
-
 @keyframes glyphFloat {
   0%, 100% { transform: translateY(0px);   }
   50%       { transform: translateY(-5px);  }
@@ -58,17 +32,74 @@
   50%       { opacity: 0.5;  }
 }
 
+/* ============================================
+   VIDEO COLLECT OVERLAY BUTTON
+   ============================================ */
+.mc-video-collect-btn {
+  position: fixed !important;
+  z-index: 2147483646 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  height: 30px !important;
+  padding: 0 11px !important;
+  border-radius: 8px !important;
+  background: rgba(8, 9, 12, 0.72) !important;
+  backdrop-filter: blur(16px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(150%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+  color: #f4f4f6 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition:
+    opacity 100ms ease-out,
+    visibility 0s 100ms,
+    border-color 100ms ease-out,
+    background 100ms ease-out !important;
+}
+
+.mc-video-collect-btn.visible {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transition:
+    opacity 100ms ease-out,
+    visibility 0s,
+    border-color 100ms ease-out,
+    background 100ms ease-out !important;
+}
+
+.mc-video-collect-btn:hover {
+  background: rgba(17, 18, 21, 0.9) !important;
+  border-color: rgba(217, 119, 6, 0.65) !important;
+  color: #fbbf24 !important;
+}
+
+.mc-video-collect-btn.success {
+  background: rgba(220, 38, 38, 0.25) !important;
+  border-color: rgba(239, 68, 68, 0.8) !important;
+  color: #fca5a5 !important;
+}
+
 /* ---- Base Container ---- */
 #img-collector-container {
   position: fixed !important;
   top: 50% !important;
   left: 50% !important;
-  transform: translate(-50%, -50%) scale(0.88) !important;
+  transform: translate(-50%, -50%) !important;
   width: 280px !important;
   height: 220px !important;
   z-index: 2147483647 !important;
   opacity: 0 !important;
   pointer-events: none !important;
+  visibility: hidden !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
 
   /* Glass Core */
@@ -92,11 +123,13 @@
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
+  
+  /* Feature 6: Pure CSS transition */
   transition:
-    opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.2s ease,
-    box-shadow 0.2s ease !important;
+    opacity 100ms ease-out,
+    visibility 0s 100ms,
+    border-color 100ms ease-out,
+    box-shadow 100ms ease-out !important;
 }
 
 /* ---- Scanline Effect ---- */
@@ -159,12 +192,33 @@
   z-index: 0 !important;
 }
 
+/* Feature 5: Thumbnail Preview */
+.collector-thumbnail-preview {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -50%) !important;
+  width: 100% !important;
+  height: 100% !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  opacity: 0.08 !important;
+  pointer-events: none !important;
+  z-index: 1 !important;
+  border-radius: 20px !important;
+}
+
 /* ---- VISIBLE STATE ---- */
 #img-collector-container.visible {
   opacity: 1 !important;
   pointer-events: auto !important;
-  transform: translate(-50%, -50%) scale(1) !important;
-  animation: containerEntrance 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
+  visibility: visible !important;
+  transition:
+    opacity 100ms ease-out,
+    visibility 0s 0s,
+    border-color 100ms ease-out,
+    box-shadow 100ms ease-out !important;
 }
 
 #img-collector-container.visible::after {
@@ -184,7 +238,6 @@
 #img-collector-container.drag-active {
   background: rgba(10, 11, 16, 0.65) !important;
   border-color: rgba(255, 255, 255, 0.22) !important;
-  transform: translate(-50%, -50%) scale(1.03) !important;
   box-shadow:
     0 0 0 1px rgba(255, 255, 255, 0.15),
     0 32px 64px -12px rgba(0, 0, 0, 0.9),
@@ -308,4 +361,39 @@
   font-weight: 600 !important;
   letter-spacing: 0.08em !important;
   transition: color 0.2s ease !important;
+}
+/* Identity resolution feedback */
+.mc-video-collect-btn.error {
+  background: rgba(127, 29, 29, 0.92) !important;
+  border-color: rgba(239, 68, 68, 0.75) !important;
+  color: #fecaca !important;
+}
+
+#mc-identity-status {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 2147483646;
+  max-width: 360px;
+  padding: 9px 13px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+  font-family: system-ui, -apple-system, Segoe UI, sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+#mc-identity-status.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+#mc-identity-status.error {
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fecaca;
 }

@@ -1,267 +1,249 @@
-# Image Collector
+# Media Collector
 
-A Chrome extension for collecting images from web pages by dragging and dropping them into a floating drop area. Review the collected images in a dedicated gallery, select or remove items, and download images individually or as a single ZIP archive.
+A Chrome extension (Manifest V3) for collecting images and videos from web pages. Originally an image-only tool, it has evolved to support multi-signal media identity resolution for reliable video and image collection.
 
-**Developer:** Elshafei Mohamed — Software Developer  
-**Website:** <!--citation:1-->
+## Project Evolution
 
-> This repository contains a locally installable Manifest V3 extension. Downloading the repository from GitHub does not install it automatically; follow the installation instructions below.
+This extension began as an **image collection tool** supporting drag-and-drop capture and ZIP export. It has since evolved through three major stages:
 
-## Features
+1. **Image Collection** — Core drag-and-drop gallery with ZIP export, quality selection, and per-image metadata.
+2. **Video Detection** — Extended detection to YouTube, Twitter, TikTok, Reddit, and other platforms using embedded JSON, network interception, and DOM analysis.
+3. **Multi-Signal Media Identity Resolution** — A new resolver architecture that gathers independent evidence (DOM association, platform identifiers, page context, source URLs, metadata, and behavioral signals) to reliably identify the exact video the user intended to collect, rejecting ambiguous or conflicting candidates.
 
-- Displays a floating drop area while an image is being dragged.
-- Collects images from different websites in one gallery.
-- Lets you select or deselect images individually or select the entire collection.
-- Removes individual images from the collection.
-- Downloads one image directly.
-- Packages multiple images into one ZIP archive.
-- Names exported files using the source website’s domain.
-- Saves the collected image list locally in the browser.
-- Uses a dark interface, SVG icons, and animated interactions.
+## Current Features
 
-## How It Works
+### Image Collection (Original Functionality)
+- Drag-and-drop image capture into a floating collection area
+- Gallery preview with selection controls
+- Individual and bulk (ZIP) export
+- Per-image metadata (source, duration, quality)
+- Duplicate suppression across collection
 
-1. `content.js` detects when an image is dragged on a web page.
-2. `style.css` styles the floating drop area shown during the drag.
-3. When the image is dropped into the area, `content.js` sends its URL and the current page’s hostname to `background.js`.
-4. `background.js` stores the image information in `chrome.storage.local` and requests that the gallery tab be opened or updated.
-5. `gallery.html` and `gallery.js` display the collected images and provide selection, removal, and download controls.
-6. For multiple images, `gallery.js` uses JSZip to create a ZIP archive.
+### Video Detection and Collection
+- Platform-specific extractors for: Instagram, Facebook, Threads, TikTok, X/Twitter, Reddit, Pinterest, LinkedIn
+- Network request interception and embedded JSON scanning
+- HLS/DASH manifest parsing with audio group binding
+- Direct MP4/WEBM/TS download support
+- AES-128 HLS decryption support (where available)
+- Signed/session-bound CDN URL re-resolution via page-context fetch
+- **See Platform Support Statuses section for current verification levels**
 
-```text
-Web page
-   |
-   +-- content.js + style.css
-   |      Detect the drag and display the drop area
-   |
-   v
-background.js
-   |
-   +-- chrome.storage.local
-   |      Store collected image records
-   |
-   v
-gallery.html + gallery.js
-          Display, select, remove, and export images
-```
+### Media Identity Resolution (New)
+The core innovation: a resolver that gathers **multiple independent evidence signals** and combines them to identify the exact media item the user intended, rather than simply selecting the newest, most active, or most visible candidate.
 
-## Screenshots / لقطات الشاشة
+**Evidence Signal Groups:**
+- **A. Platform-level media identity** — Video/clip/post/content IDs from platform-specific extractors
+- **B. DOM element association** — Exact HTMLVideoElement identity, element ancestry, parent post container, stable references
+- **C. Visibility and playback evidence** — Viewport visibility, intersection ratio, dimensions, playback state, current time, paused/playing state, ready state, duration
+- **D. Network correlation** — Media requests, request IDs, tab/frame association, resource URL patterns, correlation with DOM elements
+- **E. Page and content association** — Post identifiers, content container identifiers, permalinks, page context, parent-child relationships
+- **F. Source and metadata matching** — Source URLs, normalized URLs, duration, dimensions, MIME type, metadata, stable URL relationships
+- **G. Temporal correlation** — Supporting timing evidence only; never independent justification
 
-### 1. Drag-and-Drop Capture / التقاط الصور بالسحب والإفلات
+**Confidence and Conflict Resolution:**
+- **RESOLVED (high):** Top candidate score ≥ 50 with margin ≥ 15 over next candidate, or sole compatible candidate on single-video page with supporting evidence
+- **NEEDS_EVIDENCE (medium):** Score ≥ 20 but below 50; one extractor refresh pass performed; additional evidence/resolution required
+- **CONFLICT:** Conflicting strong identity evidence; competing candidates with similar confidence; pinned refresh candidate mismatch; all candidates hard-rejected
+- **UNRESOLVED (low):** No compatible candidate found; no silent selection
 
-<p align="center">
-  <img src="image-1.png" alt="Drag-and-Drop Capture - Image Collector" width="800">
-</p>
+**Key Design Principles:**
+- Never select from a single signal (ID, visibility, recency, URL)
+- Aggregate independent evidence groups, detect contradictions
+- Build candidate groups representing the same logical media item
+- Calculate confidence scores with clearly defined thresholds
+- Detect contradictions and resolve conflicts rather than hiding them
+- Never silently collect a different video than intended
 
-**English:** This screenshot shows the floating, translucent drop area that appears while dragging an image. Drop the image inside it to add it to the collection.
+## Platform Support Statuses
 
-**العربية:** توضح الصورة مساحة الإسقاط العائمة والشفافة التي تظهر أثناء سحب الصورة. أفلت الصورة بداخلها لإضافتها إلى المجموعة.
+Critical: Distinguish between implemented, tested, and verified statuses.
 
-### 2. Gallery Workspace / معرض الصور
+| Platform | Implemented | Automated-Tested | Live-Verified | Partial | Not Working |
+|----------|-------------|------------------|---------------|---------|-------------|
+| **Facebook** | Yes | Yes (synthetic fixtures) | Yes (manual testing) | — | — |
+| **Instagram** | Yes | Yes (synthetic fixtures) | Yes (manual testing) | — | — |
+| **Threads** | Yes | Yes (synthetic fixtures) | Yes (manual testing) | — | — |
+| **TikTok** | Yes (ladder extraction, signed URL re-resolution) | Yes (synthetic fixtures) | Partial (signed URL expiry handled; HTML/challenge detection added) | — | — |
+| **X / Twitter** | Yes (HLS master, mp4 fallback) | Yes (synthetic fixtures) | Partial (HLS/master identification; fallback variant) | — | — |
+| **Reddit** | Yes (DASH manifest, has_audio handling, crosspost unwrapping) | Yes (synthetic fixtures) | Partial (has_audio flag reliability; DASH audio rep availability) | — | — |
+| **Pinterest** | Yes (progressive MP4 preference over HLS) | Yes (synthetic fixtures) | — | — | — |
+| **LinkedIn** | Yes (DOM data-sources, API adaptiveStreams) | Yes (synthetic fixtures) | — | — | — |
 
-<p align="center">
-  <img src="image-2.png" alt="Gallery Workspace - Image Collector" width="800">
-</p>
+**Important:** "Live-Verified" means manually tested on the actual website in a real browser. "Automated-Tested" means covered by synthetic fixture tests. "Implemented" means the extraction adapter and resolver logic exist in the codebase.
 
-**English:** This screenshot shows the gallery page displaying the collected images. You can preview, select, or remove images, download one image individually, or export multiple images as a single ZIP archive.
+**Known Manual Test Results (provided by project owner):**
+- **Facebook:** Video collection worked normally
+- **Instagram:** Video collection worked normally  
+- **Reddit:** Video collection worked normally
+- **All other tested platforms:** "No reliable video identity found for the selected element."
 
-**العربية:** توضح الصورة صفحة المعرض التي تعرض الصور المجمعة, تظهر مباشرة بعد عمل Drag & Drop لاي صوة. يمكنك معاينة الصور أو تحديدها أو إزالتها، وتنزيل صورة منفردة أو تصدير عدة صور في ملف ZIP واحد.
+**Important:** These results mean the identity-resolution workflow could not reliably identify a video on those platforms — not that the entire platform is unsupported. The platform-specific extractors exist and extract data; the resolver may return "unresolved" when insufficient evidence ties the media to the selected element.
 
-## Project Structure
+## Media Identity Resolution Architecture
 
-```text
-Image-Collector/
-├── manifest.json
-├── background.js
-├── content.js
-├── style.css
-├── gallery.html
-├── gallery.js
-├── jszip.min.js
-├── icon16.png
-├── icon48.png
-├── icon128.png
-└── README.md
-```
+### Core Philosophy
+Stop relying on a single detection signal. Aggregate independent evidence from multiple sources, detect contradictions, and refuse when ambiguity remains.
 
-| File                                      | Purpose                                                       |
-| ----------------------------------------- | ------------------------------------------------------------- |
-| `manifest.json`                           | Defines the extension, permissions, scripts, and icons.       |
-| `content.js`                              | Detects dragged images and sends them to the extension.       |
-| `style.css`                               | Styles the floating drag-and-drop interface.                  |
-| `background.js`                           | Manages stored image records and the gallery tab.             |
-| `gallery.html`                            | Provides the gallery page structure and interface.            |
-| `gallery.js`                              | Renders images and handles selection, removal, and downloads. |
-| `jszip.min.js`                            | Local JSZip dependency required for multi-image ZIP exports.  |
-| `icon16.png`, `icon48.png`, `icon128.png` | Extension icons referenced by the manifest.                   |
+### Evidence Signal Groups (see detailed table in main doc)
 
-Keep these files together in the same project folder. The ZIP export requires `jszip.min.js` to be present beside `gallery.html`.
+### Resolver Architecture
+- **Core Resolver** (`lib/media-identity-resolver.js`) — Pure module; handles candidate grouping, evidence evaluation, confidence scoring, conflict resolution, selection snapshot management
+- **DOM Signal Collector** (`lib/media-identity-dom.js`) — Per-element state tracking, visibility computation, poster/URL capture, container detection
+- **Platform Adapters** — `content.js` — Platform-specific extraction adapters supplying IDs and contextual evidence
+- **Content Orchestrator** (`content.js`) — Parallel extractor + network candidate lookup; resolver invocation; visible failure/status messaging
+- **Background Service Worker** (`background.js`) — Stable identity/snapshot persistence; duplicate suppression; late audio enrichment with tab/page guards; immutable metadata update guard
 
-## Download, Installation, and Verification / تحميل الإضافة وتثبيتها والتحقق من عملها
+### Key Architectural Decisions
+- **No single-signal selection** — Never "try Video ID → if unavailable use active video → if unavailable use latest network request"
+- **Evidence aggregation** — Collect from multiple independent sources; normalize and associate with candidate identities
+- **Conflict detection** — Explicitly detect and report contradictions rather than hiding behind aggregate scores
+- **Immutable selection snapshots** — Collected identity is frozen; later DOM/network events cannot silently change it
+- **Pinned refresh validation** — Re-resolution only succeeds if the refreshed identity matches the pinned collected identity; mismatch reported as conflict
 
-### English
+### Confidence Thresholds
+- **≥50 points:** RESOLVED (high confidence)
+- **≥20 points:** NEEDS_EVIDENCE (medium confidence; one refresh pass performed)
+- **<20 points:** UNRESOLVED (low confidence; no selection)
 
-1. On the GitHub repository page, select **Code → Download ZIP**.
-2. Extract the downloaded ZIP file. Alternatively, clone the repository using Git.
-3. Check that the extracted project folder contains `manifest.json`, `jszip.min.js`, and the icon files referenced in the manifest.
-4. Open the extensions page:
-   - Chrome: `chrome://extensions`
-   - Microsoft Edge: `edge://extensions`
-5. Turn on **Developer mode**.
-6. Select **Load unpacked** and choose the extracted project folder — the folder containing `manifest.json`.
-7. If the browser asks for site access, grant the extension access to the website you want to use. Check the extension’s **Site access** setting if it does not run on that website.
-8. Open or refresh a regular webpage that contains draggable images. Pages opened before the extension was installed or reloaded must be refreshed.
-9. Drag an image and drop it into the floating collection area. The gallery should open or update with the collected image.
-10. Test a single-image download. Then collect at least two images and test the ZIP export. Check the browser’s configured Downloads location.
+### Conflict Resolution Rules
+- Conflicting strong DOM identity evidence → CONFLICT
+- Competing candidates with similar confidence → CONFLICT
+- Pinned refresh mismatch → CONFLICT
+- All candidates hard-rejected → UNRESOLVED
+- Sole compatible candidate on single-video page → RESOLVED (sole_compatible_candidate_single_video_page rule)
 
-The extension cannot run on some browser-protected pages, such as `chrome://` pages and the Chrome Web Store. If something fails, open the extensions page and check the extension’s **Errors** section or inspect the gallery page’s developer console.
+## Video Detection and Collection Workflow
 
-### العربية
+1. **User clicks Collect** on a video element
+2. **DOM snapshot captured** — element token, state, URLs, visibility, playback, container, media index/count, identity evidence, src history
+3. **Parallel lookups** — Extractor lookup (page-context) + network candidate lookup (sniffer)
+4. **Resolver invocation** — Core resolver with extractor candidates, network candidates, direct DOM candidate
+5. **Status determination** — RESOLVED/NEEDS_EVIDENCE/CONFLICT/UNRESOLVED
+6. **If RESOLVED:** Immutable selection snapshot stored; background `addImage` with full identity metadata; gallery update
+7. **If NEEDS_EVIDENCE:** One extractor refresh pass; re-resolve; if still medium, refuse collection
+8. **If CONFLICT/UNRESOLVED:** Visible status message; no collection; console warning with diagnostics
 
-1. افتح صفحة المشروع على GitHub، ثم اختر **Code → Download ZIP**.
-2. فك ضغط الملف الذي تم تنزيله. ويمكنك بدلاً من ذلك استنساخ المشروع باستخدام Git.
-3. تأكد من وجود `manifest.json` و`jszip.min.js` وملفات الأيقونات المذكورة في ملف manifest داخل مجلد المشروع.
-4. افتح صفحة الإضافات:
-   - Chrome: اكتب `chrome://extensions` في شريط العنوان.
-   - Microsoft Edge: اكتب `edge://extensions` في شريط العنوان.
-5. فعّل **Developer mode**.
-6. اضغط **Load unpacked** واختر مجلد المشروع بعد فك ضغطه — وهو المجلد الذي يحتوي على `manifest.json`.
-7. إذا طلب المتصفح صلاحية الوصول إلى الموقع، اسمح للإضافة بالعمل عليه. وإذا لم تعمل، راجع إعداد **Site access** الخاص بالإضافة.
-8. افتح أو حدّث صفحة ويب عادية تحتوي على صور قابلة للسحب. يجب تحديث الصفحات التي كانت مفتوحة قبل تثبيت الإضافة أو إعادة تحميلها.
-9. اسحب صورة وأفلتها داخل مساحة التجميع العائمة. من المفترض أن تفتح صفحة المعرض أو تُحدّث الصور الموجودة فيها.
-10. جرّب تنزيل صورة واحدة، ثم اجمع صورتين أو أكثر وجرّب تصديرهما كملف ZIP. ابحث عن الملفات في مجلد التنزيلات الذي حدده المتصفح.
+## Platform-Specific Extraction Adapters
 
-قد لا تعمل الإضافة على بعض صفحات المتصفح المحمية، مثل صفحات `chrome://` ومتجر Chrome. إذا لم تعمل، افتح صفحة الإضافات وراجع قسم **Errors** الخاص بالإضافة، أو افحص وحدة تحكم المطور في صفحة المعرض.
+**Implemented adapters exist in `page-extractor.js`** for all 8 platforms. Their actual verification status varies:
 
-## Using the Extension
+| Platform | Extractor Adapter | Test Coverage |
+|----------|----------------|---------------|
+| Instagram | Yes — `buildMetaIgThreadsRecord`, `extractMetaObject` | Automated (synthetic fixtures + live manual: "video collection worked normally") |
+| Facebook | Yes — `extractFacebookObject`, DASH manifest parsing | Automated (synthetic fixtures) + Live-verified |
+| Threads | Yes — reuses Instagram adapter patterns; DASH manifest | Automated (synthetic fixtures) + Live-verified |
+| TikTok | Yes — `buildTikTokRecord`, bitrate ladder, signed URL re-resolution | Automated (synthetic fixtures) + Partial (HTML/challenge detection added; signed URL expiry handled) |
+| X / Twitter | Yes — `buildXMediaRecord`, HLS/master identification, mp4 fallback | Automated (synthetic fixtures) + Partial (HLS/master id; fallback variant) |
+| Reddit | Yes — `buildRedditRecord`, DASH manifest, crosspost unwrapping, `has_audio` handling | Automated (synthetic fixtures) + Partial (has_audio flag reliability; DASH audio rep availability) |
+| Pinterest | Yes — `buildPinterestRecord`, progressive MP4 preference over HLS | Automated (synthetic fixtures) | — |
+| LinkedIn | Yes — `extractM3u8Strings`, `linkedinUrnIds`, DOM data-sources, API adaptiveStreams | Automated (synthetic fixtures) | — |
 
-1. Open a regular website containing images.
-2. Drag an image with the mouse.
-3. Drop it into the floating collection area.
-4. Open the Image Collector gallery to review the collection.
-5. Use the gallery controls:
-   - **Select an image:** Click its preview or selection control.
-   - **Remove an image:** Click the remove control. This removes it from the extension’s collection; it does not delete a file already downloaded.
-   - **Select all / deselect all:** Select or deselect the collected images.
-   - **Download selected:** Download the currently selected images.
-   - **Download all:** Export the entire collection.
-   - **Clear collection:** Remove all collected image records from the gallery.
+## Supported Media Types
 
-## Download Behavior
-
-### Downloading One Image
-
-When the export contains one image, the extension downloads it directly rather than creating a ZIP file. The filename is based on the source domain and includes the `ImageCollector` suffix.
-
-Example:
-
-```text
-ImageCollector/Single/example_com_1712345678900_ImageCollector.jpg
-```
-
-The destination is relative to the browser’s configured Downloads location.
-
-### Downloading Multiple Images
-
-When the export contains more than one image, the extension creates one ZIP archive. The archive contains a batch folder, and image filenames include the sanitized source domain, an index, and the `ImageCollector` suffix.
-
-Example:
-
-```text
-ImageCollector_2026-12-20_16-45.zip
-└── ImageCollector_2026-12-20_16-45/
-    ├── example_com_01_ImageCollector.jpg
-    ├── example_com_02_ImageCollector.webp
-    └── another_site_net_01_ImageCollector.png
-```
-
-The current implementation identifies the source website in each filename. It does **not** create a separate subfolder for each source domain inside the ZIP.
-
-ZIP compression groups the images into one archive, but may not significantly reduce their size because formats such as JPEG and WebP are already compressed.
-
-## Image Quality and Source URLs
-
-The extension uses a best-effort approach to find a useful image URL. It checks common `data-*` attributes first, then considers the largest entry declared in `srcset`, followed by the image’s `picture` source, `currentSrc`, and `src`. It also applies URL-cleanup heuristics for some common resizing patterns.
-
-This does not guarantee that the downloaded file is the original or highest-resolution image. A website may only expose a thumbnail, use a private or temporary URL, or require a site-specific request. URL cleanup may also be unsuitable for some websites. A larger `srcset` candidate is not necessarily the original file.
-
-## Permissions and Data Handling
-
-The extension uses these permissions and access settings:
-
-| Permission or access | Purpose                                                                       |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `storage`            | Stores collected image records locally in the browser.                        |
-| `tabs`               | Opens or checks the gallery tab.                                              |
-| `downloads`          | Downloads individual images through the browser’s downloads API.              |
-| Website access       | Allows the content script to run on matching webpages and detect image drags. |
-
-The stored records include image URLs and source-page information, along with identifiers and timestamps used by the extension. The image files themselves are not stored in `chrome.storage.local`.
-
-The current code does not send the collection to the developer’s website or to an extension backend. The gallery loads images from their original websites and may fetch them to build the ZIP. The interface also loads fonts from Google Fonts when the browser is online.
-
-Because the content script is configured to match a broad range of websites, review the requested site access before installing the extension. Only install extensions from sources you trust.
+- **Progressive MP4** — Direct download; no manifest parsing; `ftyp` box validation
+- **HLS (.m3u8)** — Master + media playlist parsing; `EXT-X-MEDIA` group binding; `EXT-X-I-FRAME-STREAM-INF` rejected; AES-128 decryption supported
+- **DASH (.mpd)** — Manifest parsing; `AdaptationSet`/`Representation` parsing; `EXT-X-BYTERANGE`; `SegmentList`/`SegmentURL` with byte ranges; AES-128 supported; single-file and multi-file representations
+- **WebM** — Magic byte `0x1A 0x45 0xDF 0xA3` validation; direct download
+- **TS (MPEG-2 Transport Stream)** — Sync byte `0x47` every 188 bytes; may be remuxed to MP4
+- **Audio-only streams** — Detected via `has_audio` flag; may be muxed with video if video present
+- **GIF/animated images** — Short duration + looping + no audio may classify as GIF; duration check applied
 
 ## Known Limitations
 
-- Some image hosts block requests from the gallery page through CORS or other access controls.
-- Images that require a login, an active session, or a temporary signed URL may fail to load or export.
-- A preview may appear while fetching that image for the ZIP still fails.
-- `blob:` and `data:` image URLs may not work in every part of the collection and export flow.
-- The extension does not guarantee that it can find the original or highest-resolution image.
-- CSS background images and images drawn in a `canvas` are not necessarily detected as draggable images.
-- Exporting many large images can use substantial browser memory while the ZIP file is being created.
-- Some image URLs do not reveal their real file type. The extension may use a fallback file extension in those cases.
-- A failed image fetch may result in that image being absent from the ZIP.
+- **Platform support varies** — See Platform Support Statuses table
+- **TikTok signed URL expiry** — Handled via page-context re-resolution; HTML/challenge detection added
+- **Reddit `has_audio` flag** — May not reflect actual track availability; DASH manifest may lack audio reps
+- **Carousel children** — May share parent post identity; selection relies on duration/resolution/index; conflict reported if ambiguous
+- **Live SPA DOM recycling** — Not fully tested against live feed recycling behavior
+- **Cross-context isolation** — Content script world vs MAIN world isolation; message bridge used
+- **Live SPA DOM recycling** — Not fully tested against live feed recycling behavior
+- **No live browser verification for all platforms** — Only Facebook/Instagram/Reddit manually verified; others tested via synthetic fixtures
 
-## Troubleshooting
+## Installation and Local Development
 
-### The Drop Area Does Not Appear
+1. Ensure Chrome/Edge is updated to a recent version
+2. Open `chrome://extensions` (or `edge://extensions`)
+3. Turn on **Developer mode**
+4. Select **Load unpacked** and choose the project folder containing `manifest.json`
+5. If the browser asks for site access, grant the extension access to the website you want to use
+6. Open or refresh a webpage containing the media you want to collect
+7. Drag the video/image into the floating collection area
+8. Open the gallery to review and collect
 
-- Confirm that the extension is enabled.
-- Confirm that it has site access for the page being tested.
-- Refresh the webpage after installing or reloading the extension.
-- Test on a normal webpage with an image that can be dragged.
-- Do not test on a protected browser page such as `chrome://extensions`.
+**Development:**
+- No build step required (plain JS/HTML/CSS)
+- After editing files: Reload the extension; refresh the test page; refresh the gallery tab
+- Test suite: `node tests/media-utils.test.js`, `node tests/media-identity-resolver.test.js`, `node tests/background.test.js`, `node tests/extractor-test.js`
+- CDP (Chrome DevTools Protocol) tests: `node tests/cdp-run.js tests/<test-name>.html <timeout>`
 
-### The Image Does Not Appear in the Gallery
+## Extension Permissions
 
-- Make sure the image was dropped inside the floating area.
-- Check whether the gallery tab opened or needs to be refreshed.
-- Reload the extension from the extensions page, then refresh the source webpage.
+| Permission | Purpose |
+|------------|---------|
+| `storage` | Stores collected image/video records locally in the browser |
+| `tabs` | Opens or checks the gallery tab; tracks page routes |
+| `downloads` | Downloads individual images/video via the browser downloads API |
+| `webRequest` | Intercepts network requests; sniffs media requests; enables platform-specific extraction |
+| `activeTab` | Simplifies access to the current tab |
+| `host_permissions` [`<all_urls>`] | Required for platform-specific extractors to run on all domains |
 
-### ZIP Export Does Not Work
+**Note:** The extension does NOT read/write to `chrome.storage.sync`; it uses `chrome.storage.local`. Collected media is persisted across sessions via `chrome.storage.local`.
 
-- Confirm that `jszip.min.js` is in the project folder beside `gallery.html`.
-- Confirm that `gallery.html` loads `jszip.min.js` before `gallery.js`.
-- Check the gallery page’s developer console for errors.
-- The image host may block the request, or the image URL may have expired.
+## Project Architecture
 
-### The Downloaded Image Is Smaller Than Expected
+### Core Files
+- `manifest.json` — MV3 extension definition, permissions, scripts, icons
+- `content.js` — Content script (MAIN world); DOM collector, platform adapters, resolver orchestration, overlay click handler
+- `background.js` — Service worker; resolver import; `getMediaCandidates`; duplicate suppression; late-audio enrichment; immutable metadata update guard
+- `page-extractor.js` — Main-world site extractor (injects at `document_start`); platform-specific extractors; network sniffing; candidate generation
+- `gallery.html` + `gallery.js` — Gallery UI; ZIP export; selection; preview; identity snapshot
+- `popup.html` + `popup.js` — Small toolbar; detected videos with metadata badges
 
-- The website may provide only a resized image URL to the page.
-- The extension’s URL selection is heuristic and cannot guarantee access to the original file.
-- Try collecting the image from a page that exposes the original image or a higher-resolution source.
+### Lib Files
+- `lib/media-utils.js` — HLS/DASH parsing, manifest validation, magic-byte checks, utility functions
+- `lib/media-identity-resolver.js` — Core resolver (pure Node module); candidate grouping, evidence evaluation, confidence scoring, conflict resolution, selection snapshot
+- `lib/media-identity-dom.js` — DOM signal collector; element state tracking; visibility computation; poster/URL capture; container detection
 
-## Development
+### Test Files
+- `tests/media-utils.test.js` — 11 unit tests (parser/validation)
+- `tests/media-identity-resolver.test.js` — 28 unit tests (resolver logic, identity, snapshots, conflicts)
+- `tests/background.test.js` — Background service worker tests; snapshot/metadata persistence; duplicate suppression; audio enrichment; `getMediaCandidates`
+- `tests/extractor-test.js` — Platform extractor synthetic fixtures (Instagram/Facebook/Threads/TikTok/X/Pinterest/LinkedIn/Reddit)
+- `tests/identity-dom-test.html` — DOM collector integration tests (single/multi-video, visibility, replacement, pointer hit testing)
+- `tests/content-integration-test.html` — End-to-end content integration tests (selection, snapshot immutability, identity preservation)
 
-This project uses plain JavaScript, HTML, and CSS; it does not require a build step.
+### Testing Commands
 
-After editing extension files:
+| Test Type | Command |
+|-----------|---------|
+| Media utils suite | `node tests/media-utils.test.js` |
+| Resolver unit/regression | `node tests/media-identity-resolver.test.js` |
+| Background identity | `node tests/background.test.js` |
+| Platform extractor suites | `node tests/extractor-test.js` |
+| DOM collector (CDP) | `node tests/cdp-run.js tests/identity-dom-test.html 4000` |
+| Mux/pipeline | `node tests/cdp-run.js tests/mux-test.html 15000` |
+| Integration (content) | Included in extractor-test `integration` route |
 
-1. Open the browser’s extensions page.
-2. Select **Reload** on the Image Collector extension.
-3. Refresh any webpage where you want to test the content script.
-4. Refresh the gallery tab if it is already open.
+**Test Scope:**
+- Synthetic fixtures (automated): 28 resolver tests + platform extractor suites
+- Live-verified: Facebook/Instagram/Reddit video collection (manual)
+- Not tested: Live browser extension session with real accounts on all platforms
 
-## Credits
+## Known Issues and Future Development
 
-**Elshafei Mohamed — Software Developer**
+### Current Known Issues
+- **TikTok:** Signed URL expiry handled via re-resolution; HTML/challenge detection added; ladder selection stability verified synthetically
+- **Reddit:** `has_audio` flag may not reflect actual track availability; DASH audio rep availability variable; crosspost unwrapping works
+- **Pinterest:** HLS fallback only; no explicit audio verification
+- **LinkedIn:** DOM data-sources and API adaptiveStreams verified synthetically; live verification pending
+- **All other platforms:** "No reliable video identity found" per manual testing — extractors exist but resolver cannot establish reliable identity without live verification
 
-<!--citation:1-->
+### Roadmap (Planned but Not Yet Implemented)
+- Live browser verification on all platforms
+- Additional platform adapter updates for changing DOM structures
+- Enhanced temporal/temporal correlation with request-level detail
+- Integration with real browser extension session (not just synthetic fixtures)
+- Gallery UI enhancements for identity display
+- Optional external library consideration (yt-dlp extractors) if resolver limitations persist
 
-The ZIP export depends on JSZip. If distributing `jszip.min.js` with this project, retain the applicable upstream license and notices.
-
-## License
-
-No project license is specified yet. Add a `LICENSE` file to clarify the terms under which others may use, modify, or redistribute this project.
+---

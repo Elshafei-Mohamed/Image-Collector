@@ -5,6 +5,32 @@ const variantSizeCache = new Map();
 const preparedMediaCache = new Map(); // key -> { promise }
 const previewBlobUrls = new Map(); // item.id -> blob URL
 let previewRequestSeq = 0;
+let zipInProgress = false;
+let processingPendingDownloads = false;
+const downloadInFlightLocal = new Set();
+
+const DS = window.MediaCollectorDownloadState;
+const DP = window.MediaCollectorDownloadPaths;
+const DownloadService = window.MediaCollectorDownloadService;
+
+function getItemDownloadState(item) {
+  if (DS) return DS.getDownloadState(item);
+  const s = item && item.downloadState;
+  return ['collected', 'downloading', 'downloaded', 'failed'].includes(s) ? s : 'collected';
+}
+
+function sendBackgroundMessage(payload) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(payload, (res) => {
+        if (chrome.runtime.lastError) { resolve(null); return; }
+        resolve(res == null ? null : res);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
 
 const ICONS = {
   check: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
@@ -13,8 +39,43 @@ const ICONS = {
   preview: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`,
   chevron: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
   play: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>`,
-  video: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>`
+  video: `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>`,
+  spinner: `<svg class="mc-spin" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-6.2-8.56"/></svg>`,
+  retry: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>`,
+  checkCircle: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+  alert: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+  bookmark: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`
 };
+
+const DOWNLOAD_STATE_META = {
+  collected: { label: 'Collected', icon: 'bookmark', title: 'محفوظ في المعرض — لم يتم تحميله بعد' },
+  downloading: { label: 'Downloading', icon: 'spinner', title: 'جاري التحميل...' },
+  downloaded: { label: 'Downloaded', icon: 'checkCircle', title: 'تم التحميل بنجاح' },
+  failed: { label: 'Failed', icon: 'alert', title: 'فشل التحميل — يمكن إعادة المحاولة' }
+};
+
+function getDownloadStateMeta(item) {
+  const state = getItemDownloadState(item);
+  const meta = DOWNLOAD_STATE_META[state] || DOWNLOAD_STATE_META.collected;
+  let title = meta.title;
+  if (state === 'failed' && item && item.downloadError) title = `فشل التحميل: ${item.downloadError}`;
+  return { state, ...meta, title };
+}
+
+function syncLightboxDownloadButton(img) {
+  const btn = document.getElementById('lightboxDownload');
+  if (!btn || !img) return;
+  const state = getItemDownloadState(img);
+  const meta = getDownloadStateMeta(img);
+  btn.disabled = state === 'downloading' || state === 'downloaded';
+  btn.title = meta.title;
+  const label = btn.querySelector('span');
+  if (label) {
+    label.textContent = state === 'downloading'
+      ? 'جاري التحميل...'
+      : (state === 'downloaded' ? 'تم التحميل' : (state === 'failed' ? 'إعادة المحاولة' : 'تحميل'));
+  }
+}
 
 function isVideoItem(item) {
   return item && item.type === 'video';
@@ -528,6 +589,39 @@ async function fetchVariantSize(url) {
   }
 }
 
+function positionQualityMenu(dropdownEl, triggerEl, menuEl) {
+  if (!dropdownEl || !triggerEl || !menuEl) return;
+  const margin = 8;
+  const gap = 6;
+  const viewportW = Math.max(0, window.innerWidth);
+  const viewportH = Math.max(0, window.innerHeight);
+  const triggerRect = triggerEl.getBoundingClientRect();
+  const maxWidth = Math.max(140, viewportW - margin * 2);
+  const desiredWidth = Math.min(240, maxWidth);
+  menuEl.style.width = desiredWidth + 'px';
+  menuEl.style.maxHeight = 'none';
+  const naturalHeight = Math.max(1, menuEl.scrollHeight || menuEl.offsetHeight || 1);
+  const belowSpace = Math.max(0, viewportH - triggerRect.bottom - gap - margin);
+  const aboveSpace = Math.max(0, triggerRect.top - gap - margin);
+  const openUp = naturalHeight > belowSpace && aboveSpace > belowSpace;
+  const available = Math.max(64, openUp ? aboveSpace : belowSpace);
+  const visibleHeight = Math.min(naturalHeight, available);
+  menuEl.style.maxHeight = Math.floor(available) + 'px';
+  const menuWidth = menuEl.offsetWidth || desiredWidth;
+  let left = triggerRect.left;
+  if (left + menuWidth > viewportW - margin) left = triggerRect.right - menuWidth;
+  left = Math.max(margin, Math.min(left, Math.max(margin, viewportW - menuWidth - margin)));
+  let top = openUp
+    ? triggerRect.top - gap - visibleHeight
+    : triggerRect.bottom + gap;
+  if (top + visibleHeight > viewportH - margin) top = viewportH - margin - visibleHeight;
+  if (top < margin) top = margin;
+  menuEl.style.left = Math.round(left) + 'px';
+  menuEl.style.top = Math.round(top) + 'px';
+  menuEl.classList.toggle('open-up', openUp);
+  menuEl.classList.toggle('is-scrollable', naturalHeight > available + 1);
+}
+
 function closeAllDropdowns() {
   document.querySelectorAll('.quality-dropdown.open').forEach((el) => {
     el.classList.remove('open');
@@ -535,11 +629,70 @@ function closeAllDropdowns() {
   });
 }
 
+function repositionOpenQualityMenus() {
+  document.querySelectorAll('.quality-dropdown.open').forEach((dropdownEl) => {
+    positionQualityMenu(
+      dropdownEl,
+      dropdownEl.querySelector('.quality-trigger'),
+      dropdownEl.querySelector('.quality-menu')
+    );
+  });
+}
+
+function getItemTitleText(img) {
+  const raw = img && (img.title || img.caption || img.alt);
+  return String(raw || '').replace(/\s+/g, ' ').trim();
+}
+
+function getItemSourceLabel(img) {
+  const raw = img && img.source;
+  if (raw) return String(raw).replace(/^www\./i, '');
+  try {
+    if (img && img.pageUrl) return new URL(img.pageUrl).hostname.replace(/^www\./i, '');
+  } catch {}
+  return 'unknown source';
+}
+
+function renderItemMetaHtml(img, isVideo, durText) {
+  const tags = [];
+  const typeLabel = isVideo ? 'Video' : 'Image';
+  tags.push(`<span class="card-meta-tag">${typeLabel}</span>`);
+  if (Number.isFinite(img.width) && Number.isFinite(img.height) && img.width > 0 && img.height > 0) {
+    tags.push(`<span class="card-meta-tag">${img.width}×${img.height}</span>`);
+  } else if (Number.isFinite(img.width) && img.width > 0) {
+    tags.push(`<span class="card-meta-tag">${img.width}px</span>`);
+  }
+  if (isVideo && durText) tags.push(`<span class="card-meta-tag">${escapeHtml(durText)}</span>`);
+  if (Number.isFinite(img.slideCount) && img.slideCount > 1) {
+    const idx = Number.isFinite(img.slideIndex) ? img.slideIndex + 1 : 1;
+    tags.push(`<span class="card-meta-tag">Slide ${idx}/${img.slideCount}</span>`);
+  }
+  if (img.postId) tags.push(`<span class="card-meta-tag" title="${escapeHtml(img.postId)}">#${escapeHtml(String(img.postId).slice(0, 12))}</span>`);
+  return tags.join('');
+}
+
 // ---- Load ----
 function loadImages() {
   chrome.runtime.sendMessage({ action: 'getImages' }, (res) => {
-    if (res && res.images) { images = res.images; render(); }
+    if (res && res.images) {
+      images = res.images;
+      const validIds = new Set(images.map(i => i.id));
+      for (const id of [...selectedIds]) {
+        if (!validIds.has(id)) selectedIds.delete(id);
+      }
+      render();
+      processPendingDownloads();
+      if (lightboxEl.classList.contains('open') && images[lightboxIndex]) {
+        syncLightboxDownloadButton(images[lightboxIndex]);
+      }
+    }
   });
+}
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
 }
 
 // ---- Render ----
@@ -565,8 +718,15 @@ function render() {
     return;
   }
 
+  const counts = DS ? DS.getDownloadStateCounts(images) : {
+    total: images.length,
+    collected: images.filter(i => getItemDownloadState(i) === 'collected').length,
+    downloading: images.filter(i => getItemDownloadState(i) === 'downloading').length,
+    downloaded: images.filter(i => getItemDownloadState(i) === 'downloaded').length,
+    failed: images.filter(i => getItemDownloadState(i) === 'failed').length
+  };
   metaBar.innerHTML = `
-    <span class="meta-counter">TOTAL: ${images.length} ASSETS</span>
+    <span class="meta-counter">TOTAL: ${images.length} ASSETS · COLLECTED ${counts.collected} · DOWNLOADING ${counts.downloading} · DOWNLOADED ${counts.downloaded} · FAILED ${counts.failed}</span>
     <span>يتم التصدير كملف ZIP واحد منظم حسب المصدر</span>
   `;
 
@@ -581,6 +741,17 @@ function render() {
     const durText = isVideo ? formatDuration(img.duration) : '';
     const isExpired = isVideo && Boolean(img.expiresAt && Date.now() > img.expiresAt);
     const srcLabel = isVideo && img.sourcePath ? `${img.sourcePath} · ` : '';
+    const dlMeta = getDownloadStateMeta(img);
+    const canDownloadNow = dlMeta.state === 'collected' || dlMeta.state === 'failed';
+    const downloadIcon = dlMeta.state === 'downloading'
+      ? ICONS.spinner
+      : (dlMeta.state === 'downloaded' ? ICONS.check : (dlMeta.state === 'failed' ? ICONS.retry : ICONS.download));
+    const downloadTitle = dlMeta.state === 'downloading'
+      ? dlMeta.title
+      : (dlMeta.state === 'downloaded' ? dlMeta.title : (dlMeta.state === 'failed' ? 'إعادة محاولة التحميل' : 'تحميل مباشر'));
+    const chipTitle = dlMeta.state === 'downloaded' && img.downloadRelativePath
+      ? `${dlMeta.title} — ${img.downloadRelativePath}`
+      : dlMeta.title;
     let trackBadgeText = '';
     let trackBadgeClass = 'video-meta-badge';
     if (isVideo) {
@@ -603,40 +774,63 @@ function render() {
       : '';
     const card  = document.createElement('div');
     card.className = 'image-card' + (isSel ? ' selected' : '');
+    card.dataset.itemId = img.id;
+    card.dataset.downloadState = dlMeta.state;
 
     const posterSrc = img.poster || videoThumbCache.get(img.id) || '';
     const viewportHtml = isVideo
       ? `${posterSrc
-            ? `<img src="${posterSrc}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.opacity='0.15'">`
+            ? `<img src="${escapeHtml(posterSrc)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.opacity='0.15'">`
             : `<div class="video-poster-fallback">${ICONS.video}</div>`}
          <div class="video-play-badge">${ICONS.play}</div>
-         ${durText ? `<span class="video-duration-badge">${durText}</span>` : ''}
-         <span class="${trackBadgeClass}" title="${metaTitle}">${srcLabel}${img.quality ? img.quality + ' · ' : ''}${trackBadgeText}</span>`
-      : `<img src="${img.url}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.opacity='0.15'">`;
+         ${durText ? `<span class="video-duration-badge">${escapeHtml(durText)}</span>` : ''}
+         <span class="${trackBadgeClass}" title="${escapeHtml(metaTitle)}">${escapeHtml(srcLabel)}${img.quality ? escapeHtml(img.quality) + ' · ' : ''}${escapeHtml(trackBadgeText)}</span>`
+      : `<img src="${escapeHtml(img.url)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.opacity='0.15'">`;
+
+    const titleText = getItemTitleText(img) || (isVideo ? 'Untitled video' : 'Untitled image');
+    const sourceLabel = getItemSourceLabel(img);
+    const platformLabel = String(img.platform || '').trim();
+    const qualityLabel = String(img.quality || '').trim();
+    const qualityTagHtml = qualityLabel
+      ? `<span class="card-meta-tag quality-info" title="Quality: ${escapeHtml(qualityLabel)}">${escapeHtml(qualityLabel)}</span>`
+      : '';
+    const metaHtml = renderItemMetaHtml(img, isVideo, durText);
 
     card.innerHTML = `
-      <div class="card-top-controls">
-        <div style="display:flex;gap:6px;pointer-events:none;">
-          <div class="action-btn-circle action-checkbox ${isSel ? 'checked' : ''}">${isSel ? ICONS.check : ''}</div>
-          <div class="action-btn-circle btn-preview" title="معاينة">${ICONS.preview}</div>
+      <div class="card-preview">
+        <div class="card-viewport">
+          ${viewportHtml}
         </div>
-        <div class="action-btn-circle btn-trash" data-id="${img.id}">${ICONS.close}</div>
-      </div>
-      <div class="card-viewport">
-        ${viewportHtml}
-      </div>
-      <div class="card-footer-panel">
-        <span class="card-source-domain" title="${img.source}">${img.source}</span>
-        ${hasVariants ? `
-          <div class="quality-dropdown">
-            <button type="button" class="quality-trigger" title="اختيار الجودة">
-              <span class="quality-trigger-label"></span>
-              ${ICONS.chevron}
-            </button>
-            <div class="quality-menu"></div>
+        <div class="card-preview-toolbar">
+          <div class="card-preview-actions">
+            <button type="button" class="action-btn-circle action-checkbox ${isSel ? 'checked' : ''}" title="${isSel ? 'إلغاء التحديد' : 'تحديد'}" aria-label="${isSel ? 'إلغاء التحديد' : 'تحديد'}" aria-pressed="${isSel ? 'true' : 'false'}">${isSel ? ICONS.check : ''}</button>
+            <button type="button" class="action-btn-circle btn-preview" title="معاينة" aria-label="معاينة">${ICONS.preview}</button>
           </div>
-        ` : ''}
-        <button class="btn-download-icon" title="تحميل مباشر">${ICONS.download}</button>
+          <button type="button" class="action-btn-circle btn-trash" data-id="${escapeHtml(img.id)}" title="حذف" aria-label="حذف">${ICONS.close}</button>
+        </div>
+      </div>
+      <div class="card-info">
+        <div class="card-source-row">
+          <span class="card-source card-source-domain" title="${escapeHtml(sourceLabel)}">${escapeHtml(sourceLabel)}</span>
+          ${platformLabel ? `<span class="card-platform" title="${escapeHtml(platformLabel)}">${escapeHtml(platformLabel)}</span>` : ''}
+        </div>
+        <div class="card-title" title="${escapeHtml(titleText)}">${escapeHtml(titleText)}</div>
+        <div class="card-meta">${metaHtml}${qualityTagHtml}</div>
+        <div class="card-controls-row">
+          <span class="download-state-chip state-${dlMeta.state}" title="${escapeHtml(chipTitle)}" aria-label="Download status: ${dlMeta.label}">${ICONS[dlMeta.icon]}<span>${dlMeta.label}</span></span>
+          <div class="card-controls-actions">
+            ${hasVariants ? `
+              <div class="quality-dropdown">
+                <button type="button" class="quality-trigger" title="اختيار الجودة">
+                  <span class="quality-trigger-label"></span>
+                  ${ICONS.chevron}
+                </button>
+                <div class="quality-menu"></div>
+              </div>
+            ` : ''}
+            <button type="button" class="btn-download-icon state-${dlMeta.state}" title="${escapeHtml(downloadTitle)}" aria-label="${escapeHtml(downloadTitle)}" ${canDownloadNow ? '' : 'disabled'}>${downloadIcon}</button>
+          </div>
+        </div>
       </div>
     `;
 
@@ -657,7 +851,17 @@ function render() {
 
       const renderMenuOptions = () => {
         const current = getCurrentBucket();
-        triggerLabel.textContent = formatTriggerLabel(current);
+        const triggerText = formatTriggerLabel(current);
+        triggerLabel.textContent = triggerText;
+        triggerEl.title = 'اختيار الجودة — ' + triggerText;
+        const qualityInfoEl = card.querySelector('.quality-info');
+        if (qualityInfoEl) {
+          const q = String(img.quality || '').trim();
+          if (q) {
+            qualityInfoEl.textContent = q;
+            qualityInfoEl.title = 'Quality: ' + q;
+          }
+        }
         menuEl.innerHTML = '';
 
         buckets.forEach((bucket) => {
@@ -666,7 +870,7 @@ function render() {
           opt.type = 'button';
           opt.className = 'quality-option' + (isCurrent ? ' selected' : '');
           opt.innerHTML = `
-            <span class="quality-option-text">${formatOptionLabel(bucket)}</span>
+            <span class="quality-option-text">${escapeHtml(formatOptionLabel(bucket))}</span>
             <span class="quality-option-check">${isCurrent ? ICONS.check : ''}</span>
           `;
 
@@ -755,11 +959,17 @@ function render() {
 
         dropdownEl.classList.add('open');
         card.classList.add('dropdown-open');
+        positionQualityMenu(dropdownEl, triggerEl, menuEl);
 
         if (!sizesRequested) {
           sizesRequested = true;
           buckets.forEach((bucket) => {
-            fetchVariantSize(bucket.url).then(() => renderMenuOptions());
+            fetchVariantSize(bucket.url).then(() => {
+              renderMenuOptions();
+              if (dropdownEl.classList.contains('open')) {
+                positionQualityMenu(dropdownEl, triggerEl, menuEl);
+              }
+            });
           });
         }
       });
@@ -839,12 +1049,6 @@ function cleanDomain(source) {
     .trim();
 }
 
-function getBatchName() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return `ImageCollector_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}`;
-}
-
 // ---- Fetch image as Blob ----
 async function fetchBlob(url) {
   try {
@@ -857,89 +1061,174 @@ async function fetchBlob(url) {
 }
 
 // ---- ZIP Export ----
-async function buildAndDownloadZip(targetImages) {
+async function fetchLatestImages() {
+  const res = await sendBackgroundMessage({ action: 'getImages' });
+  if (res && Array.isArray(res.images)) return res.images;
+  return images;
+}
+
+function getBatchName() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `MediaCollector_${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}`;
+}
+
+async function buildAndDownloadZip(targetImages, opts = {}) {
   if (!window.JSZip) {
     showToast('JSZip غير موجودة، تأكد من تحميل jszip.min.js');
     return;
   }
-
-  if (targetImages.length === 0) return;
-
-  // صورة واحدة → تنزيل مباشر بدون ZIP
-  if (targetImages.length === 1) {
-    downloadSingleImage(targetImages[0]);
+  if (zipInProgress) {
+    showToast('عملية تصدير ZIP قيد التنفيذ بالفعل');
     return;
   }
 
-  showToast(`جاري تجميع ${targetImages.length} صورة داخل ZIP...`);
+  zipInProgress = true;
+  try {
+    // Always select from the latest persisted state so items completed in
+    // another surface are excluded and active downloads are not duplicated.
+    const fresh = await fetchLatestImages();
+    images = fresh;
+    const validIds = new Set(fresh.map((i) => i.id));
+    for (const id of [...selectedIds]) {
+      if (!validIds.has(id)) selectedIds.delete(id);
+    }
+    render();
 
-  const zip      = new JSZip();
-  const folder   = zip.folder(getBatchName());
-  const counters = {};
-  let completed  = 0;
-  const failures = [];
+    let candidates;
+    if (Array.isArray(targetImages)) {
+      const requestedIds = new Set(targetImages.map((i) => i && i.id).filter(Boolean));
+      candidates = fresh.filter((i) => requestedIds.has(i.id));
+    } else if (opts.mode === 'selected') {
+      candidates = fresh.filter((i) => selectedIds.has(i.id));
+    } else {
+      candidates = fresh;
+    }
 
-  const fetches = targetImages.map(async (img) => {
-    const domain  = cleanDomain(img.source);
-    if (!counters[domain]) counters[domain] = 0;
-    counters[domain]++;
-    const idx  = String(counters[domain]).padStart(2, '0');
+    const plan = DS
+      ? DS.planZipSelection(candidates)
+      : { eligible: candidates.filter((i) => {
+          const s = getItemDownloadState(i);
+          return s === 'collected' || s === 'failed';
+        }), excluded: [] };
+    const eligible = plan.eligible;
 
-    let blob = null;
-    let ext = getExtension(img.url, isVideoItem(img));
-    if (isVideoItem(img)) {
+    if (eligible.length === 0) {
+      if (plan.excluded && plan.excluded.some((e) => e.reason === 'downloading')) {
+        showToast('العناصر الجاري تحميلها غير مشمولة في ZIP — انتظر اكتمالها أو إلغاءها');
+      } else {
+        showToast('لا توجد عناصر جديدة للتصدير (العناصر المحمّلة مستبعدة)');
+      }
+      return;
+    }
+
+    // Single eligible item keeps the existing direct-download behavior.
+    if (eligible.length === 1) {
+      await downloadSingleImage(eligible[0]);
+      return;
+    }
+
+    showToast(`جاري تجميع ${eligible.length} عنصر داخل ZIP...`);
+
+    const zip      = new JSZip();
+    const folder   = zip.folder(getBatchName());
+    const counters = {};
+    let completed  = 0;
+    const failures = [];
+    const included = [];
+
+    const fetches = eligible.map(async (img) => {
+      const domain  = cleanDomain(img.source);
+      if (!counters[domain]) counters[domain] = 0;
+      counters[domain]++;
+      const idx  = String(counters[domain]).padStart(2, '0');
+
+      let blob = null;
+      let ext = getExtension(img.url, isVideoItem(img));
       try {
-        const prepared = await getPreparedMedia(img, { onProgress: () => {} });
-        blob = prepared.blob;
-        ext = prepared.ext || 'mp4';
+        if (isVideoItem(img)) {
+          const prepared = await getPreparedMedia(img, { onProgress: () => {} });
+          if (!prepared || !prepared.blob || prepared.blob.size === 0) throw new Error('Prepared media is empty');
+          blob = prepared.blob;
+          ext = prepared.ext || 'mp4';
+        } else {
+          blob = await fetchBlob(img.url);
+          if (!blob || blob.size === 0) throw new Error('image fetch failed');
+        }
+        const name = `${domain}_${idx}_MediaCollector.${ext}`;
+        folder.file(name, blob);
+        included.push(img);
       } catch (err) {
-        console.error('[Media Collector] Video ZIP item failed:', img.platform, img.id, err);
+        console.error('[Media Collector] ZIP item failed:', img.platform, img.id, err);
         failures.push({ id: img.id, platform: img.platform, error: err && err.message ? err.message : String(err) });
       }
+      completed++;
+      showToast(`جاري تحميل الملفات... ${completed}/${eligible.length}`);
+    });
+
+    await Promise.all(fetches);
+
+    if (included.length === 0) {
+      // Generation failed for all items: leave gallery states untouched.
+      console.error('[Media Collector] ZIP export failed for all items', failures);
+      showToast(`فشل تصدير كل العناصر: ${(failures[0] && failures[0].error) || 'unknown error'}`);
+      return;
+    }
+
+    let zipBlob;
+    try {
+      zipBlob = await zip.generateAsync({
+        type: 'blob',
+        compression: 'DEFLATE',
+        compressionOptions: { level: 6 }
+      }, (meta) => {
+        if (meta.percent < 100) {
+          showToast(`ضغط الملفات... ${Math.round(meta.percent)}%`);
+        }
+      });
+    } catch (err) {
+      console.error('[Media Collector] ZIP generation failed:', err);
+      showToast('فشل إنشاء ملف ZIP — لم تتغير حالات العناصر');
+      return;
+    }
+
+    const target = DP
+      ? DP.buildDownloadTarget(null, { category: 'archive', now: Date.now() })
+      : { filename: `${getBatchName()}.zip`, relativePath: `Media Collector/Archives/${getBatchName()}.zip`, conflictAction: 'uniquify' };
+
+    const includedIds = included.map((i) => i.id);
+    const failedIds = failures.map((f) => f.id).filter((id) => !includedIds.includes(id));
+
+    const downloadId = await downloadBlobWithTarget(zipBlob, target, {
+      downloadType: 'zip_archive',
+      itemIds: includedIds,
+      platform: 'multiple'
+    });
+    if (!downloadId) {
+      // Browser failed to start the ZIP download: leave gallery states untouched.
+      showToast('تعذّر بدء تحميل ملف ZIP');
+      return;
+    }
+
+    await sendBackgroundMessage({
+      action: 'registerZipDownload',
+      downloadId,
+      itemIds: includedIds,
+      failedItemIds: failedIds,
+      filename: target.filename,
+      relativePath: target.relativePath,
+      failedError: (failures[0] && failures[0].error) || 'zip_item_preparation_failed'
+    });
+
+    if (failures.length > 0) {
+      console.error('[Media Collector] ZIP export had failures', failures);
+      showToast(`تم بدء تصدير ${included.length} من ${eligible.length} — فشل ${failures.length}: ${failures[0].error || 'unknown error'}`);
     } else {
-      blob = await fetchBlob(img.url);
-      if (!blob) failures.push({ id: img.id, error: 'image fetch failed' });
+      showToast(`تم بدء تصدير ${included.length} عنصر بنجاح إلى Archives`);
     }
-    completed++;
-    const name = `${domain}_${idx}_ImageCollector.${ext}`;
-    if (blob) {
-      folder.file(name, blob);
-    }
-    showToast(`جاري تحميل الملفات... ${completed}/${targetImages.length}`);
-  });
-
-  await Promise.all(fetches);
-
-  if (failures.length === targetImages.length) {
-    console.error('[Media Collector] ZIP export failed for all items', failures);
-    showToast(`فشل تصدير كل العناصر: ${failures[0].error || 'unknown error'}`);
-    return;
-  }
-
-  const zipBlob = await zip.generateAsync({
-    type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 }
-  }, (meta) => {
-    if (meta.percent < 100) {
-      showToast(`ضغط الملفات... ${Math.round(meta.percent)}%`);
-    }
-  });
-
-  const url = URL.createObjectURL(zipBlob);
-  const a   = document.createElement('a');
-  a.href     = url;
-  a.download = `${getBatchName()}.zip`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-
-  if (failures.length > 0) {
-    console.error('[Media Collector] ZIP export had failures', failures);
-    showToast(`تم تصدير ${targetImages.length - failures.length} من ${targetImages.length} — فشل ${failures.length}: ${failures[0].error || 'unknown error'}`);
-  } else {
-    showToast(`تم تصدير ${targetImages.length} صورة بنجاح`);
+    loadImages();
+  } finally {
+    zipInProgress = false;
   }
 }
 
@@ -1022,94 +1311,258 @@ function stripChunkParams(rawUrl) {
   }
 }
 
-function downloadBlobAs(blob, filename) {
+const DOWNLOAD_URL_REVOKE_MS = 120000;
+
+async function dispatchChromeDownload(url, target, meta = {}) {
+  if (!DownloadService) return null;
+  let result;
+  if (typeof DownloadService.startDownloadDetailed === 'function') {
+    result = await DownloadService.startDownloadDetailed(chrome, url, target, meta);
+  } else {
+    const id = await DownloadService.startDownload(chrome, url, target, meta);
+    result = { id: id || null, diagnostic: null };
+  }
+  if (result && result.diagnostic) {
+    await sendBackgroundMessage({ action: 'recordDownloadDiagnostic', diagnostic: result.diagnostic });
+  }
+  return (result && result.id) || null;
+}
+
+function downloadBlobWithTarget(blob, target, meta = {}) {
   return new Promise((resolve) => {
     const blobUrl = URL.createObjectURL(blob);
-    chrome.downloads.download({ url: blobUrl, filename, saveAs: false }, (id) => {
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-      if (!id) showToast('تعذّر بدء التحميل');
-      resolve(id);
+    dispatchChromeDownload(blobUrl, target, meta).then((id) => {
+      setTimeout(() => URL.revokeObjectURL(blobUrl), DOWNLOAD_URL_REVOKE_MS);
+      resolve(id || null);
     });
   });
 }
 
-function downloadSeparateFallback(item, tracks) {
+function downloadUrlWithTarget(url, target, meta = {}) {
+  return dispatchChromeDownload(url, target, meta).then((id) => id || null);
+}
+
+async function markItemDownloadFailed(item, error) {
+  const msg = String(error || 'download_failed');
+  const res = await sendBackgroundMessage({ action: 'markDownloadFailed', itemId: item.id, error: msg });
+  if (res && res.downloadState) {
+    item.downloadState = res.downloadState;
+  } else {
+    item.downloadState = 'failed';
+  }
+  item.downloadError = msg;
+  item.downloadPendingStart = false;
+}
+
+async function registerItemDownload(item, downloadId, opts = {}) {
+  const res = await sendBackgroundMessage({
+    action: 'registerDownload',
+    itemId: item.id,
+    downloadId,
+    kind: opts.kind || 'single',
+    filename: (opts.target && opts.target.filename) || null,
+    relativePath: (opts.target && opts.target.relativePath) || null
+  });
+  if (res && res.success) {
+    item.downloadId = Number(downloadId);
+    item.downloadPendingStart = false;
+    if (opts.target) {
+      item.downloadFilename = opts.target.filename;
+      item.downloadRelativePath = opts.target.relativePath;
+    }
+  }
+  return Boolean(res && res.success);
+}
+
+async function downloadSeparateFallback(item, tracks) {
   // Explicit mux-failure fallback ONLY: both tracks were already validated as real media.
-  const domain = cleanDomain(item.source);
-  const ts = Date.now();
-  const videoName = `ImageCollector/Single/${domain}_${ts}_video.mp4`;
-  const audioName = `ImageCollector/Single/${domain}_${ts}_audio.m4a`;
   console.error('[Media Collector] MUX FAILED — explicit two-file fallback (video + audio):', {
     id: item.id,
     platform: item.platform,
-    videoUrl: item.url,
-    audioUrl: item.audioUrl
+    videoUrl: DownloadService ? DownloadService.redactUrlForDiagnostics(item.url) : '[redacted]',
+    audioUrl: DownloadService ? DownloadService.redactUrlForDiagnostics(item.audioUrl) : '[redacted]'
   });
+  const ts = Date.now();
+  const videoTarget = DP
+    ? DP.buildDownloadTarget(item, { kind: 'video', ext: 'mp4', now: ts })
+    : { filename: `video_${ts}.mp4`, relativePath: `Media Collector/Videos/video_${ts}.mp4`, conflictAction: 'uniquify' };
+  const audioTarget = DP
+    ? DP.buildDownloadTarget(item, { kind: 'video', ext: 'm4a', now: ts })
+    : { filename: `audio_${ts}.m4a`, relativePath: `Media Collector/Videos/audio_${ts}.m4a`, conflictAction: 'uniquify' };
   const videoBlob = new Blob([tracks.videoBytes], { type: 'video/mp4' });
   const audioBlob = new Blob([tracks.audioBytes], { type: 'audio/mp4' });
-  downloadBlobAs(videoBlob, videoName);
-  downloadBlobAs(audioBlob, audioName);
-  showToast('Mux failed — saved separate VIDEO and AUDIO files (check console for error)');
+  const [videoId, audioId] = await Promise.all([
+    downloadBlobWithTarget(videoBlob, videoTarget, { downloadType: 'video_fallback_video', itemId: item.id, platform: item.platform }),
+    downloadBlobWithTarget(audioBlob, audioTarget, { downloadType: 'video_fallback_audio', itemId: item.id, platform: item.platform })
+  ]);
+  if (!videoId || !audioId) {
+    await markItemDownloadFailed(item, 'fallback_track_download_failed');
+    showToast('تعذّر حفظ ملفات الفيديو والصوت المنفصلة');
+    return;
+  }
+  await registerItemDownload(item, videoId, { kind: 'fallback', target: videoTarget });
+  await registerItemDownload(item, audioId, { kind: 'fallback', target: audioTarget });
+  showToast('Mux failed — saved separate VIDEO and AUDIO files in Videos (check console for error)');
 }
 
-async function downloadVideoItem(img) {
+async function performClaimedDownload(item) {
   try {
-    showToast('Preparing video (validating streams, muxing if needed)...');
-    const prepared = await getPreparedMedia(img);
-    if (!prepared || !prepared.blob || prepared.blob.size === 0) {
-      throw new Error('Prepared media is empty');
+    if (isVideoItem(item)) {
+      showToast('Preparing video (validating streams, muxing if needed)...');
+      let prepared;
+      try {
+        prepared = await getPreparedMedia(item);
+        if (!prepared || !prepared.blob || prepared.blob.size === 0) {
+          throw new Error('Prepared media is empty');
+        }
+      } catch (err) {
+        if (err && err.fallbackTracks && err.fallbackTracks.videoBytes && err.fallbackTracks.audioBytes) {
+          await downloadSeparateFallback(item, err.fallbackTracks);
+          return;
+        }
+        throw err;
+      }
+      const ext = prepared.ext || 'mp4';
+      const target = DP
+        ? DP.buildDownloadTarget(item, { kind: 'video', ext, now: Date.now() })
+        : { filename: `video.${ext}`, relativePath: `Media Collector/Videos/video.${ext}`, conflictAction: 'uniquify' };
+      const downloadId = await downloadBlobWithTarget(prepared.blob, target, {
+        downloadType: 'video_muxed', itemId: item.id, platform: item.platform
+      });
+      if (!downloadId) {
+        await markItemDownloadFailed(item, 'download_start_failed');
+        showToast('تعذّر بدء التحميل');
+        return;
+      }
+      const ok = await registerItemDownload(item, downloadId, { kind: 'single', target });
+      if (!ok) {
+        await markItemDownloadFailed(item, 'download_registration_failed');
+        showToast('تعذّر تسجيل حالة التحميل');
+        return;
+      }
+      showToast(prepared.hasAudio
+        ? 'تم بدء حفظ الفيديو في Videos'
+        : 'تم بدء حفظ الفيديو (بدون صوت) في Videos');
+    } else {
+      const ext = getExtension(item.url, false);
+      const target = DP
+        ? DP.buildDownloadTarget(item, { kind: 'image', ext, now: Date.now() })
+        : { filename: `image.${ext}`, relativePath: `Media Collector/Images/image.${ext}`, conflictAction: 'uniquify' };
+      const cleanUrl = stripChunkParams(item.url);
+      const downloadId = await downloadUrlWithTarget(cleanUrl, target, {
+        downloadType: 'image_direct', itemId: item.id, platform: item.platform
+      });
+      if (!downloadId) {
+        await markItemDownloadFailed(item, 'download_start_failed');
+        showToast('تعذّر التحميل المباشر');
+        return;
+      }
+      const ok = await registerItemDownload(item, downloadId, { kind: 'single', target });
+      if (!ok) {
+        await markItemDownloadFailed(item, 'download_registration_failed');
+        showToast('تعذّر تسجيل حالة التحميل');
+        return;
+      }
+      showToast('جاري استخراج الملف...');
     }
-    const ext = prepared.ext || 'mp4';
-    const domain = cleanDomain(img.source);
-    const filename = `ImageCollector/Single/${domain}_${Date.now()}_ImageCollector.${ext}`;
-    await downloadBlobAs(prepared.blob, filename);
-    showToast(prepared.hasAudio
-      ? 'Saved single MP4 file with audio'
-      : 'Saved single video file (no audio)');
   } catch (err) {
-    console.error('[Media Collector] Video download failed:', {
-      id: img.id,
-      platform: img.platform,
-      url: img.url,
-      audioUrl: img.audioUrl,
-      streamType: img.streamType,
+    console.error('[Media Collector] Download failed:', {
+      id: item.id,
+      platform: item.platform,
+      url: DownloadService ? DownloadService.redactUrlForDiagnostics(item.url) : '[redacted]',
+      audioUrl: DownloadService ? DownloadService.redactUrlForDiagnostics(item.audioUrl) : '[redacted]',
+      streamType: item.streamType,
       error: err
     });
-    if (err && err.fallbackTracks && err.fallbackTracks.videoBytes && err.fallbackTracks.audioBytes) {
-      downloadSeparateFallback(img, err.fallbackTracks);
-      return;
-    }
     const msg = err && err.message ? err.message : 'Video download failed';
+    await markItemDownloadFailed(item, msg);
     showToast(msg);
   }
 }
 
+async function processPendingDownloads() {
+  if (processingPendingDownloads) return;
+  processingPendingDownloads = true;
+  try {
+    while (true) {
+      const next = images.find((it) =>
+        getItemDownloadState(it) === 'downloading' &&
+        it.downloadPendingStart &&
+        it.downloadId == null &&
+        !downloadInFlightLocal.has(it.id)
+      );
+      if (!next) break;
+
+      downloadInFlightLocal.add(next.id);
+      try {
+        const claim = await sendBackgroundMessage({ action: 'claimPendingDownload', id: next.id });
+        if (!claim) break; // background unavailable; retry on next gallery update
+        if (!claim.claimed) {
+          next.downloadPendingStart = false;
+          if (claim.downloadState) next.downloadState = claim.downloadState;
+          continue;
+        }
+        next.downloadPendingStart = false;
+        if (claim.item && typeof claim.item === 'object') {
+          Object.assign(next, claim.item);
+        }
+        await performClaimedDownload(next);
+      } finally {
+        downloadInFlightLocal.delete(next.id);
+        if (images.length > 0) render();
+      }
+    }
+  } finally {
+    processingPendingDownloads = false;
+  }
+}
+
 // ---- Single Download ----
-function downloadSingleImage(img) {
-  if (isVideoItem(img)) {
-    downloadVideoItem(img);
+async function downloadSingleImage(img) {
+  if (!img) return;
+  const state = getItemDownloadState(img);
+  if (state === 'downloading') {
+    showToast('التحميل قيد التنفيذ بالفعل');
+    return;
+  }
+  if (state === 'downloaded') {
+    showToast('تم تحميل هذا العنصر بالفعل');
     return;
   }
 
-  const domain = cleanDomain(img.source);
-  const ext    = getExtension(img.url, false);
-  const ts     = Date.now();
-  const cleanUrl = stripChunkParams(img.url);
-  const name = `ImageCollector/Single/${domain}_${ts}_ImageCollector.${ext}`;
+  const res = await sendBackgroundMessage({ action: 'beginItemDownload', id: img.id });
+  if (!res || !res.success) {
+    showToast('تعذّر بدء التحميل');
+    return;
+  }
+  if (!res.started) {
+    if (res.reason === 'already_downloading') showToast('التحميل قيد التنفيذ بالفعل');
+    else if (res.reason === 'already_downloaded') showToast('تم تحميل هذا العنصر بالفعل');
+    else showToast('تعذّر بدء التحميل');
+    loadImages();
+    return;
+  }
 
-  chrome.downloads.download({ url: cleanUrl, filename: name, saveAs: false },
-    (id) => { if (!id) showToast('تعذّر التحميل المباشر'); }
-  );
-  showToast('جاري استخراج الملف...');
+  const at = Date.now();
+  if (DS) {
+    Object.assign(img, DS.buildDownloadPatch(img.downloadState, 'downloading', { at, requestedAt: at }));
+  } else {
+    img.downloadState = 'downloading';
+  }
+  img.downloadPendingStart = true;
+  delete img.downloadId;
+  render();
+  if (lightboxEl.classList.contains('open')) updateLightboxContent();
+  await processPendingDownloads();
 }
 
 // ---- Button Events ----
 document.getElementById('btnAll').addEventListener('click', () => {
-  buildAndDownloadZip(images);
+  buildAndDownloadZip(null, { mode: 'all' });
 });
 
 document.getElementById('btnSel').addEventListener('click', () => {
-  buildAndDownloadZip(images.filter(img => selectedIds.has(img.id)));
+  buildAndDownloadZip(null, { mode: 'selected' });
 });
 
 document.getElementById('btnToggleAll').addEventListener('click', () => {
@@ -1263,6 +1716,7 @@ function updateLightboxContent() {
   lightboxDomain.textContent = img.source || '';
   lightboxPrev.disabled = lightboxIndex <= 0;
   lightboxNext.disabled = lightboxIndex >= images.length - 1;
+  syncLightboxDownloadButton(img);
 }
 
 lightboxClose.addEventListener('click', closeLightbox);
@@ -1286,6 +1740,9 @@ document.addEventListener('click', (e) => {
   }
 });
 
+window.addEventListener('resize', repositionOpenQualityMenus);
+window.addEventListener('scroll', repositionOpenQualityMenus, true);
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (document.querySelector('.quality-dropdown.open')) {
@@ -1302,4 +1759,4 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowRight') navigateLightbox(1);
 });
 
-loadImages();
+chrome.runtime.sendMessage({ action: 'galleryReady' }, () => { void chrome.runtime.lastError; loadImages(); });

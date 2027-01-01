@@ -1559,14 +1559,34 @@
 
   // ---------- Identity / lookup ----------
 
+  const IG_RESERVED_PATH_IDS = new Set([
+    'audio', 'original_audio', 'music', 'explore', 'search', 'tags', 'direct', 'stories',
+    'accounts', 'emails', 'challenge', 'developer', 'legal', 'about', 'privacy', 'terms',
+    'reels', 'reel', 'p', 'tv', 'live', 'nametag', 'web', 'directory', 'locations'
+  ]);
+
+  function extractInstagramPostIdFromUrl(urlStr) {
+    let pathname = '';
+    try {
+      pathname = new URL(urlStr || location.href).pathname;
+    } catch {
+      pathname = String(urlStr || '').split(/[?#]/)[0];
+    }
+    const m = pathname.match(/^\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)(?:\/|$)/);
+    if (!m) return null;
+    const id = m[1];
+    if (!/^[A-Za-z0-9_-]{4,}$/.test(id)) return null;
+    if (IG_RESERVED_PATH_IDS.has(id.toLowerCase())) return null;
+    return id;
+  }
+
   function extractIdFromUrl(urlStr, platform) {
     try {
       const u = new URL(urlStr || location.href);
       const path = u.pathname;
       switch (platform) {
         case 'instagram': {
-          const m = path.match(/\/(?:reel|reels|p|tv)\/([A-Za-z0-9_-]+)/);
-          return m ? m[1] : null;
+          return extractInstagramPostIdFromUrl(urlStr || location.href);
         }
         case 'facebook': {
           const m = path.match(/\/(?:reel|videos|posts|permalink)\/(\d+)/) || path.match(/\/groups\/[^/]+\/(?:posts|permalink)\/(\d+)/);

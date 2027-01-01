@@ -1,9 +1,12 @@
-importScripts('lib/media-utils.js', 'lib/media-identity-resolver.js');
+importScripts('lib/media-utils.js', 'lib/media-identity-resolver.js', 'lib/download-state.js');
 const MCUtils = self.MediaCollectorUtils;
 const MCResolver = self.MediaCollectorIdentityResolver;
+const MCDownloadState = self.MediaCollectorDownloadState;
 
 let galleryTabId = null;
 let collectedImages = [];
+let downloadOperations = {};
+let downloadDiagnostics = [];
 const detectedMediaByTab = new Map();
 const debugRequestsByTab = new Map();
 const tabPageUrlMap = new Map();
@@ -690,12 +693,13 @@ function inferPlatformFromItem(rawItem) {
   return rawItem.source || 'unknown';
 }
 
-function addCollectedVideoItem(rawItem, fallbackSource = 'unknown', sourceTabId = null) {
+function findCollectedVideoDuplicate(rawItem) {
   const videoUrl = rawItem.videoUrl || rawItem.url;
-  if (!videoUrl) return false;
+  if (!videoUrl) return null;
   const canonicalKey = rawItem.canonicalMediaKey || rawItem.identityKey ||
     (MCResolver && typeof MCResolver.stableIdentityKey === 'function' ? MCResolver.stableIdentityKey(rawItem) : null);
-  const isDuplicate = collectedImages.some((img) => {
+  return collectedImages.find((img) => {
+    if (!img) return false;
     if (img.url === videoUrl) return true;
     if (img.videoUrl && img.videoUrl === videoUrl) return true;
     if (rawItem.assetId && img.assetId && img.assetId === rawItem.assetId && img.platform === (rawItem.platform || img.platform)) return true;
@@ -705,8 +709,15 @@ function addCollectedVideoItem(rawItem, fallbackSource = 'unknown', sourceTabId 
       try { if (MCResolver.isSameMediaIdentity(img, rawItem)) return true; } catch {}
     }
     return false;
-  });
-  if (isDuplicate) return false;
+  }) || null;
+}
+
+function addCollectedVideoItem(rawItem, fallbackSource = 'unknown', sourceTabId = null) {
+  const videoUrl = rawItem.videoUrl || rawItem.url;
+  if (!videoUrl) return false;
+  const canonicalKey = rawItem.canonicalMediaKey || rawItem.identityKey ||
+    (MCResolver && typeof MCResolver.stableIdentityKey === 'function' ? MCResolver.stableIdentityKey(rawItem) : null);
+  if (findCollectedVideoDuplicate(rawItem)) return false;
 
   const rawVariants = Array.isArray(rawItem.variants) && rawItem.variants.length > 0
     ? rawItem.variants
@@ -786,20 +797,23 @@ function addCollectedVideoItem(rawItem, fallbackSource = 'unknown', sourceTabId 
     source: rawItem.source || fallbackSource,
     pageUrl: rawItem.pageUrl || null,
     sourceTabId: sourceTabId != null ? sourceTabId : (rawItem.sourceTabId != null ? rawItem.sourceTabId : null),
-    timestamp: Date.now()
+    timestamp: Date.now(),
+    collectionStatus: 'collected',
+    downloadState: MCDownloadState.STATES.COLLECTED
   };
   if (rawItem.type === 'hls' || isHls) item.streamType = 'hls';
   if (rawItem.assetId) item.assetId = rawItem.assetId;
   if (rawItem.status) item.status = rawItem.status;
   if (rawItem.silent) item.silent = true;
   collectedImages.push(item);
-  return true;
+  return item;
 }
 
 function notifyGalleryUpdated() {
   if (galleryTabId !== null) {
     chrome.tabs.get(galleryTabId, (tab) => {
       if (chrome.runtime.lastError || !tab) {
+        galleryTabId = null;
         openGalleryTab();
       } else {
         chrome.tabs.sendMessage(galleryTabId, { action: 'updateGallery' });
@@ -810,6 +824,27 @@ function notifyGalleryUpdated() {
   }
 }
 
+// Notify an already-open gallery tab without opening a new tab (used for
+// download-state transitions and lifecycle updates).
+function sendGalleryUpdate() {
+  if (galleryTabId === null) return;
+  chrome.tabs.get(galleryTabId, (tab) => {
+    if (chrome.runtime.lastError || !tab) {
+      galleryTabId = null;
+      return;
+    }
+    try {
+      chrome.tabs.sendMessage(galleryTabId, { action: 'updateGallery' }, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch {}
+  });
+}
+
+function persistAll() {
+  chrome.storage.local.set({ collectedImages, downloadOperations, downloadDiagnostics });
+}
+
 // Update extension icon badge with current count
 function updateBadge() {
   const count = collectedImages.length;
@@ -817,53 +852,330 @@ function updateBadge() {
   chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
 }
 
-// استرجاع الصور المحفوظة عند بداية التشغيل
-chrome.storage.local.get(['collectedImages'], (result) => {
-  if (result.collectedImages) {
-    collectedImages = result.collectedImages;
-    
-    // Repair broken relative URLs in stored images
-    let needsRepair = false;
-    collectedImages = collectedImages.map(img => {
-      // If URL doesn't start with http/data/blob and we have source info, repair it
-      if (!img.url.startsWith('http') && !img.url.startsWith('data:') && !img.url.startsWith('blob:')) {
-        needsRepair = true;
-        
-        try {
-          let baseUrl;
-          
-          // If source looks like a full URL, use it as base
-          if (img.source && (img.source.startsWith('http://') || img.source.startsWith('https://'))) {
-            baseUrl = img.source;
-          }
-          // If source is just a domain, construct https:// URL
-          else if (img.source && img.source.includes('.')) {
-            baseUrl = 'https://' + img.source;
-          }
-          else {
-            // Can't repair without valid source
-            return img;
-          }
-          
-          // Resolve the relative URL
-          const repairedUrl = new URL(img.url, baseUrl).href;
-          return { ...img, url: repairedUrl };
-        } catch {
-          // If repair fails, keep original
-          return img;
+// ---- Download state management ----
+
+function getItemById(id) {
+  return collectedImages.find((item) => item && item.id === id) || null;
+}
+
+// Marks an item as queued for download (Downloading, pending gallery pickup).
+function applyQueueItemDownload(item) {
+  const check = MCDownloadState.canStartDownload(item);
+  if (!check.allowed) {
+    return { started: false, reason: check.reason, downloadState: MCDownloadState.getDownloadState(item) };
+  }
+  const at = Date.now();
+  Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.DOWNLOADING, { at, requestedAt: at }));
+  item.downloadPendingStart = true;
+  delete item.downloadId;
+  return { started: true, reason: null, downloadState: MCDownloadState.STATES.DOWNLOADING };
+}
+
+function queueItemDownload(item, opts = {}) {
+  const result = applyQueueItemDownload(item);
+  if (result.started) {
+    persistAll();
+    if (opts.notify === 'open') notifyGalleryUpdated();
+    else sendGalleryUpdate();
+  }
+  return result;
+}
+
+function registerDownloadOperation(downloadId, itemIds, kind, filename) {
+  const numericId = Number(downloadId);
+  if (!Number.isFinite(numericId)) return false;
+  const ids = [...new Set((Array.isArray(itemIds) ? itemIds : [itemIds]).filter((id) => id != null))];
+  if (ids.length === 0) return false;
+  const op = {
+    downloadId: numericId,
+    kind: kind || 'single',
+    itemIds: ids,
+    createdAt: Date.now()
+  };
+  if (filename) op.filename = filename;
+  downloadOperations[String(numericId)] = op;
+  return true;
+}
+
+const MAX_DOWNLOAD_DIAGNOSTICS = 100;
+
+function recordDownloadDiagnostic(input) {
+  if (!input || typeof input !== 'object') return null;
+  const safeOptions = input.requestedOptions && typeof input.requestedOptions === 'object'
+    ? {
+        filename: input.requestedOptions.filename || null,
+        conflictAction: input.requestedOptions.conflictAction || null,
+        saveAs: input.requestedOptions.saveAs,
+        url: input.requestedOptions.url || '[redacted]'
+      }
+    : null;
+  const entry = {
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    at: Number.isFinite(input.at) ? input.at : Date.now(),
+    updatedAt: Date.now(),
+    downloadType: String(input.downloadType || 'download'),
+    itemId: input.itemId || null,
+    itemIds: Array.isArray(input.itemIds) ? input.itemIds.slice() : null,
+    platform: input.platform || null,
+    intendedFilename: input.intendedFilename || null,
+    intendedCategory: input.intendedCategory || null,
+    intendedFolder: input.intendedFolder || null,
+    requestedOptions: safeOptions,
+    returnedDownloadId: input.returnedDownloadId != null ? input.returnedDownloadId : null,
+    downloadState: String(input.downloadState || 'unknown'),
+    browserState: input.browserState || null,
+    actualFilename: input.actualFilename || null,
+    error: input.error ? String(input.error) : null
+  };
+  downloadDiagnostics.push(entry);
+  if (downloadDiagnostics.length > MAX_DOWNLOAD_DIAGNOSTICS) {
+    downloadDiagnostics = downloadDiagnostics.slice(-MAX_DOWNLOAD_DIAGNOSTICS);
+  }
+  persistAll();
+  console.debug('[Media Collector] Download diagnostic', {
+    type: entry.downloadType,
+    intendedFilename: entry.intendedFilename,
+    requestedOptions: entry.requestedOptions,
+    returnedDownloadId: entry.returnedDownloadId,
+    downloadState: entry.downloadState,
+    actualFilename: entry.actualFilename,
+    error: entry.error
+  });
+  return entry;
+}
+
+function findDiagnosticByDownloadId(downloadId) {
+  const key = String(downloadId);
+  for (let i = downloadDiagnostics.length - 1; i >= 0; i--) {
+    const d = downloadDiagnostics[i];
+    if (d && d.returnedDownloadId != null && String(d.returnedDownloadId) === key) return d;
+  }
+  return null;
+}
+
+function applyActualFilenameToDiagnosticItems(diag, actualFilename) {
+  if (!diag || !actualFilename) return;
+  const ids = Array.isArray(diag.itemIds) && diag.itemIds.length
+    ? diag.itemIds
+    : (diag.itemId ? [diag.itemId] : []);
+  for (const id of ids) {
+    const item = getItemById(id);
+    if (item) item.downloadActualFilename = actualFilename;
+  }
+}
+
+function updateDiagnosticForDownload(downloadId, patch) {
+  const diag = findDiagnosticByDownloadId(downloadId);
+  if (!diag) return null;
+  if (patch.actualFilename !== undefined) {
+    diag.actualFilename = patch.actualFilename || null;
+    if (diag.actualFilename) applyActualFilenameToDiagnosticItems(diag, diag.actualFilename);
+  }
+  if (patch.browserState !== undefined) diag.browserState = patch.browserState || null;
+  if (patch.downloadState !== undefined) diag.downloadState = patch.downloadState;
+  if (patch.error !== undefined) diag.error = patch.error ? String(patch.error) : null;
+  diag.updatedAt = Date.now();
+  persistAll();
+  return diag;
+}
+
+function applyActualDownloadInfo(downloadId, downloadItem) {
+  if (!downloadItem) return;
+  const browserState = downloadItem.state || null;
+  let lifecycle = null;
+  if (browserState === 'complete') lifecycle = 'downloaded';
+  else if (browserState === 'interrupted') lifecycle = 'failed';
+  else if (browserState === 'in_progress') lifecycle = 'in_progress';
+  const existing = findDiagnosticByDownloadId(downloadId);
+  // Do not downgrade a lifecycle-confirmed terminal diagnostic because a stale
+  // search snapshot still says in_progress.
+  if (lifecycle === 'in_progress' && existing &&
+      (existing.downloadState === 'downloaded' || existing.downloadState === 'failed')) {
+    lifecycle = undefined;
+  }
+  const patch = {
+    actualFilename: downloadItem.filename || undefined,
+    browserState: browserState || undefined,
+    downloadState: lifecycle || undefined,
+    error: downloadItem.error || undefined
+  };
+  updateDiagnosticForDownload(downloadId, patch);
+}
+
+function refreshDownloadDiagnostic(downloadId) {
+  if (!chrome.downloads || typeof chrome.downloads.search !== 'function') return;
+  try {
+    chrome.downloads.search({ id: Number(downloadId) }, (results) => {
+      if (chrome.runtime.lastError) return;
+      const entry = Array.isArray(results) ? results[0] : null;
+      if (!entry) {
+        updateDiagnosticForDownload(downloadId, { actualFilename: null, browserState: 'missing' });
+        return;
+      }
+      applyActualDownloadInfo(downloadId, entry);
+    });
+  } catch {}
+}
+
+function finalizeDownloadOperation(downloadId, outcome) {
+  const result = MCDownloadState.finalizeDownloadOperation(collectedImages, downloadOperations, downloadId, outcome);
+  if (!result) {
+    updateDiagnosticForDownload(downloadId, {
+      downloadState: outcome && outcome.state === 'complete' ? 'downloaded' : 'failed',
+      error: outcome && outcome.error ? outcome.error : null
+    });
+    return false;
+  }
+  downloadOperations = result.operations;
+  for (const [itemId, patch] of Object.entries(result.patches)) {
+    const item = getItemById(itemId);
+    if (item) Object.assign(item, patch);
+  }
+  updateDiagnosticForDownload(downloadId, {
+    downloadState: outcome && outcome.state === 'complete' ? 'downloaded' : 'failed',
+    error: outcome && outcome.error ? outcome.error : null
+  });
+  persistAll();
+  sendGalleryUpdate();
+  return true;
+}
+
+function reconcileSingleOperation(downloadId) {
+  if (!chrome.downloads || typeof chrome.downloads.search !== 'function') return;
+  try {
+    chrome.downloads.search({ id: Number(downloadId) }, (results) => {
+      if (chrome.runtime.lastError) return;
+      const entry = Array.isArray(results) ? results[0] : null;
+      if (!entry) {
+        updateDiagnosticForDownload(downloadId, { actualFilename: null, browserState: 'missing' });
+        finalizeDownloadOperation(downloadId, { state: 'interrupted', error: 'download_record_missing', at: Date.now() });
+      } else {
+        applyActualDownloadInfo(downloadId, entry);
+        if (entry.state === 'complete') {
+          finalizeDownloadOperation(downloadId, { state: 'complete', at: Date.now() });
+        } else if (entry.state === 'interrupted') {
+          finalizeDownloadOperation(downloadId, { state: 'interrupted', error: entry.error || 'interrupted', at: Date.now() });
         }
       }
-      
-      return img;
     });
-    
-    // Save repaired URLs back to storage
-    if (needsRepair) {
-      chrome.storage.local.set({ collectedImages });
+  } catch {}
+}
+
+function reconcileDownloadOperations() {
+  Object.keys(downloadOperations || {}).forEach((key) => {
+    const op = downloadOperations[key];
+    if (op && op.downloadId != null) reconcileSingleOperation(op.downloadId);
+  });
+}
+
+function markOrphanedDownloadingItems(error) {
+  let changed = false;
+  for (const item of collectedImages) {
+    if (!item || MCDownloadState.getDownloadState(item) !== MCDownloadState.STATES.DOWNLOADING) continue;
+    if (item.downloadId != null && downloadOperations[String(item.downloadId)]) continue;
+    Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.FAILED, {
+      at: Date.now(),
+      error: error || 'interrupted'
+    }));
+    delete item.downloadId;
+    changed = true;
+  }
+  if (changed) {
+    persistAll();
+    sendGalleryUpdate();
+  }
+  return changed;
+}
+
+let resolveStateReady;
+const stateReady = new Promise((resolve) => { resolveStateReady = resolve; });
+
+// Restore collected media + download operations on SW wake / browser restart.
+chrome.storage.local.get(['collectedImages', 'downloadOperations', 'downloadDiagnostics'], (result) => {
+  let needsPersist = false;
+  const rawImages = Array.isArray(result && result.collectedImages) ? result.collectedImages : [];
+  downloadOperations = (result && result.downloadOperations && typeof result.downloadOperations === 'object')
+    ? result.downloadOperations
+    : {};
+  downloadDiagnostics = Array.isArray(result && result.downloadDiagnostics)
+    ? result.downloadDiagnostics
+    : [];
+
+  collectedImages = rawImages.map((original) => {
+    if (!original || typeof original !== 'object') return original;
+    let img = original;
+
+    // Add/normalize download state for items collected by older versions.
+    if (!Object.prototype.hasOwnProperty.call(img, 'downloadState') || img.collectionStatus !== 'collected') {
+      needsPersist = true;
     }
+    img = MCDownloadState.normalizeItem(img);
+
+    // Repair broken relative URLs in stored images
+    if (typeof img.url === 'string' && !img.url.startsWith('http') && !img.url.startsWith('data:') && !img.url.startsWith('blob:')) {
+      try {
+        let baseUrl;
+        if (img.source && (img.source.startsWith('http://') || img.source.startsWith('https://'))) {
+          baseUrl = img.source;
+        } else if (img.source && img.source.includes('.')) {
+          baseUrl = 'https://' + img.source;
+        }
+        if (baseUrl) {
+          img.url = new URL(img.url, baseUrl).href;
+          needsPersist = true;
+        }
+      } catch {}
+    }
+    return img;
+  });
+
+  if (needsPersist) {
+    chrome.storage.local.set({ collectedImages, downloadOperations, downloadDiagnostics });
   }
   updateBadge();
+  reconcileDownloadOperations();
+  resolveStateReady();
 });
+
+// Chrome Downloads API lifecycle confirmation. A requested download is not
+// considered Downloaded until the browser reports delta.state = 'complete'.
+if (chrome.downloads && chrome.downloads.onChanged) {
+  chrome.downloads.onChanged.addListener((delta) => {
+    if (!delta || delta.id == null) return;
+    if (delta.filename && delta.filename.current) {
+      updateDiagnosticForDownload(delta.id, { actualFilename: delta.filename.current });
+    }
+    if (delta.state && (delta.state.current === 'complete' || delta.state.current === 'interrupted')) {
+      const error = delta.error && delta.error.current
+        ? delta.error.current
+        : (delta.state.current === 'interrupted' ? 'interrupted' : null);
+      finalizeDownloadOperation(delta.id, {
+        state: delta.state.current,
+        error,
+        at: Date.now()
+      });
+      refreshDownloadDiagnostic(delta.id);
+    } else if (delta.error && delta.error.current) {
+      reconcileSingleOperation(delta.id);
+    }
+  });
+}
+
+if (chrome.downloads && chrome.downloads.onCreated) {
+  chrome.downloads.onCreated.addListener((downloadItem) => {
+    if (!downloadItem || downloadItem.id == null) return;
+    applyActualDownloadInfo(downloadItem.id, downloadItem);
+  });
+}
+
+if (chrome.runtime && chrome.runtime.onStartup) {
+  chrome.runtime.onStartup.addListener(() => {
+    stateReady.then(() => {
+      reconcileDownloadOperations();
+      markOrphanedDownloadingItems('browser_restarted');
+    });
+  });
+}
 
 // Context menu setup
 chrome.runtime.onInstalled.addListener(() => {
@@ -876,6 +1188,10 @@ chrome.runtime.onInstalled.addListener(() => {
     id: "collectVideo",
     title: "Collect Video",
     contexts: ["video"]
+  });
+  stateReady.then(() => {
+    reconcileDownloadOperations();
+    markOrphanedDownloadingItems('extension_reloaded');
   });
 });
 
@@ -918,44 +1234,210 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+function handleMessage(message, sender, sendResponse) {
+  if (sender && sender.tab && typeof sender.tab.url === 'string' && sender.tab.url.includes('gallery.html')) {
+    galleryTabId = sender.tab.id;
+  }
+
+  if (message.action === 'galleryReady') {
+    if (sender && sender.tab) galleryTabId = sender.tab.id;
+    sendResponse({ success: true, images: collectedImages });
+    return true;
+  }
+
+  if (message.action === 'recordDownloadDiagnostic') {
+    const entry = recordDownloadDiagnostic(message.diagnostic || message);
+    if (entry && entry.returnedDownloadId != null) refreshDownloadDiagnostic(entry.returnedDownloadId);
+    sendResponse({ success: Boolean(entry), id: entry ? entry.id : null });
+    return true;
+  }
+
+  if (message.action === 'getDownloadDiagnostics') {
+    sendResponse({ success: true, diagnostics: downloadDiagnostics });
+    return true;
+  }
+
+  if (message.action === 'beginItemDownload') {
+    const item = getItemById(message.id);
+    if (!item) {
+      sendResponse({ success: false, started: false, reason: 'item_not_found' });
+      return true;
+    }
+    const result = applyQueueItemDownload(item);
+    if (!result.started) {
+      sendResponse({ success: true, started: false, reason: result.reason, downloadState: result.downloadState, itemId: item.id });
+      return true;
+    }
+    persistAll();
+    sendGalleryUpdate();
+    sendResponse({ success: true, started: true, reason: null, downloadState: MCDownloadState.STATES.DOWNLOADING, itemId: item.id });
+    return true;
+  }
+
+  if (message.action === 'claimPendingDownload') {
+    const item = getItemById(message.id);
+    if (!item || MCDownloadState.getDownloadState(item) !== MCDownloadState.STATES.DOWNLOADING ||
+        !item.downloadPendingStart || item.downloadId != null) {
+      sendResponse({
+        success: false,
+        claimed: false,
+        reason: item ? 'not_pending' : 'item_not_found',
+        downloadState: item ? MCDownloadState.getDownloadState(item) : null
+      });
+      return true;
+    }
+    item.downloadPendingStart = false;
+    persistAll();
+    sendResponse({ success: true, claimed: true, item });
+    return true;
+  }
+
+  if (message.action === 'registerDownload') {
+    const itemIds = Array.isArray(message.itemIds) ? message.itemIds : [message.itemId];
+    const validIds = itemIds.filter((id) => getItemById(id));
+    if (validIds.length === 0) {
+      sendResponse({ success: false, reason: 'item_not_found' });
+      return true;
+    }
+    const downloadId = Number(message.downloadId);
+    if (!Number.isFinite(downloadId)) {
+      sendResponse({ success: false, reason: 'invalid_download_id' });
+      return true;
+    }
+    for (const id of validIds) {
+      const item = getItemById(id);
+      Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.DOWNLOADING, {
+        downloadId,
+        at: Date.now()
+      }));
+      item.downloadPendingStart = false;
+      item.downloadId = downloadId;
+      if (message.filename) item.downloadFilename = message.filename;
+      if (message.relativePath) item.downloadRelativePath = message.relativePath;
+    }
+    registerDownloadOperation(downloadId, validIds, message.kind || 'single', message.relativePath || message.filename || null);
+    persistAll();
+    updateBadge();
+    sendGalleryUpdate();
+    reconcileSingleOperation(downloadId);
+    refreshDownloadDiagnostic(downloadId);
+    sendResponse({ success: true, downloadId });
+    return true;
+  }
+
+  if (message.action === 'registerZipDownload') {
+    const includedIds = [...new Set((Array.isArray(message.itemIds) ? message.itemIds : []).filter((id) => getItemById(id)))];
+    const failedIds = [...new Set((Array.isArray(message.failedItemIds) ? message.failedItemIds : []).filter((id) => getItemById(id) && !includedIds.includes(id)))];
+    const downloadId = Number(message.downloadId);
+    if (!Number.isFinite(downloadId) || includedIds.length === 0) {
+      sendResponse({ success: false, reason: 'invalid_zip_registration' });
+      return true;
+    }
+    for (const id of includedIds) {
+      const item = getItemById(id);
+      Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.DOWNLOADING, {
+        downloadId,
+        at: Date.now()
+      }));
+      item.downloadPendingStart = false;
+      item.downloadId = downloadId;
+      if (message.filename) item.downloadFilename = message.filename;
+      if (message.relativePath) item.downloadRelativePath = message.relativePath;
+    }
+    for (const id of failedIds) {
+      const item = getItemById(id);
+      if (MCDownloadState.getDownloadState(item) === MCDownloadState.STATES.DOWNLOADING) continue;
+      Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.FAILED, {
+        at: Date.now(),
+        error: message.failedError || 'zip_item_preparation_failed'
+      }));
+    }
+    registerDownloadOperation(downloadId, includedIds, 'zip', message.relativePath || message.filename || null);
+    persistAll();
+    sendGalleryUpdate();
+    reconcileSingleOperation(downloadId);
+    refreshDownloadDiagnostic(downloadId);
+    sendResponse({ success: true, downloadId, included: includedIds.length, failed: failedIds.length });
+    return true;
+  }
+
+  if (message.action === 'markDownloadFailed') {
+    const item = getItemById(message.itemId || message.id);
+    if (!item) {
+      sendResponse({ success: false, reason: 'item_not_found' });
+      return true;
+    }
+    if (MCDownloadState.getDownloadState(item) !== MCDownloadState.STATES.DOWNLOADED) {
+      Object.assign(item, MCDownloadState.buildDownloadPatch(item.downloadState, MCDownloadState.STATES.FAILED, {
+        at: Date.now(),
+        error: message.error || 'download_failed'
+      }));
+      delete item.downloadId;
+      persistAll();
+      sendGalleryUpdate();
+    }
+    sendResponse({ success: true, downloadState: MCDownloadState.getDownloadState(item) });
+    return true;
+  }
 
   if (message.action === 'addImage') {
     if (message.type === 'video') {
-      const added = addCollectedVideoItem(message, message.source, sender.tab?.id != null ? sender.tab.id : null);
-      if (!added) {
-        sendResponse({ success: false, duplicate: true });
+      const addedItem = addCollectedVideoItem(message, message.source, sender.tab?.id != null ? sender.tab.id : null);
+      if (!addedItem) {
+        const existing = findCollectedVideoDuplicate(message);
+        if (message.autoDownload && existing) {
+          const download = queueItemDownload(existing, { notify: 'open' });
+          sendResponse({
+            success: true,
+            duplicate: true,
+            itemId: existing.id,
+            downloadState: MCDownloadState.getDownloadState(existing),
+            download
+          });
+          return true;
+        }
+        sendResponse({
+          success: false,
+          duplicate: true,
+          itemId: existing ? existing.id : null,
+          downloadState: existing ? MCDownloadState.getDownloadState(existing) : null,
+          download: message.autoDownload ? { started: false, reason: 'item_not_found' } : undefined
+        });
         return true;
       }
-      chrome.storage.local.set({ collectedImages });
-      updateBadge();
-      if (galleryTabId !== null) {
-        chrome.tabs.get(galleryTabId, (tab) => {
-          if (chrome.runtime.lastError || !tab) openGalleryTab();
-          else chrome.tabs.sendMessage(galleryTabId, { action: 'updateGallery' });
-        });
-      } else {
-        openGalleryTab();
+
+      let download = null;
+      if (message.autoDownload) {
+        download = applyQueueItemDownload(addedItem);
       }
-      sendResponse({ success: true, duplicate: false });
+      persistAll();
+      updateBadge();
+      notifyGalleryUpdated();
+      sendResponse({
+        success: true,
+        duplicate: false,
+        itemId: addedItem.id,
+        downloadState: MCDownloadState.getDownloadState(addedItem),
+        download
+      });
       return true;
     }
 
     // FEATURE 2: Check duplicate by URL (even if different variant selected before)
-    const isDuplicate = collectedImages.some(img => {
+    const existingImage = collectedImages.find(img => {
       // Check main URL
       if (img.url === message.url) return true;
       // Check all variants if present
       if (img.variants && message.variants) {
-        return img.variants.some(v1 => 
+        return img.variants.some(v1 =>
           message.variants.some(v2 => v1.url === v2.url)
         );
       }
       return false;
     });
-    
-    if (isDuplicate) {
-      sendResponse({ success: false, duplicate: true });
+
+    if (existingImage) {
+      sendResponse({ success: false, duplicate: true, itemId: existingImage.id, downloadState: MCDownloadState.getDownloadState(existingImage) });
       return true;
     }
 
@@ -965,7 +1447,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       url: message.url,
       variants: message.variants || [{ url: message.url, label: "Source" }],
       source: message.source || 'unknown',
-      timestamp: Date.now()
+      timestamp: Date.now(),
+      collectedAt: Date.now(),
+      collectionStatus: 'collected',
+      downloadState: MCDownloadState.STATES.COLLECTED
     };
 
     if (item.type === 'video') {
@@ -973,26 +1458,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (Number.isFinite(message.duration)) item.duration = message.duration;
       if (Number.isFinite(message.width)) item.width = message.width;
       if (Number.isFinite(message.height)) item.height = message.height;
+    } else {
+      for (const key of ['platform', 'postId', 'postUrl', 'slideIndex', 'slideCount', 'pageUrl', 'mediaType', 'alt']) {
+        if (message[key] != null) item[key] = message[key];
+      }
+      if (Number.isFinite(message.width)) item.width = message.width;
+      if (Number.isFinite(message.height)) item.height = message.height;
     }
 
     collectedImages.push(item);
 
-    chrome.storage.local.set({ collectedImages });
+    let imageDownload = null;
+    if (message.autoDownload) imageDownload = applyQueueItemDownload(item);
+    persistAll();
     updateBadge();
+    notifyGalleryUpdated();
 
-    if (galleryTabId !== null) {
-      chrome.tabs.get(galleryTabId, (tab) => {
-        if (chrome.runtime.lastError || !tab) {
-          openGalleryTab();
-        } else {
-          chrome.tabs.sendMessage(galleryTabId, { action: 'updateGallery' });
-        }
-      });
-    } else {
-      openGalleryTab();
-    }
-
-    sendResponse({ success: true, duplicate: false });
+    sendResponse({
+      success: true,
+      duplicate: false,
+      itemId: item.id,
+      downloadState: MCDownloadState.getDownloadState(item),
+      download: imageDownload
+    });
     return true;
   }
 
@@ -1113,7 +1601,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === 'deleteImage') {
     collectedImages = collectedImages.filter(img => img.id !== message.id);
-    chrome.storage.local.set({ collectedImages });
+    const nextOps = {};
+    for (const [key, op] of Object.entries(downloadOperations || {})) {
+      const remaining = (op && Array.isArray(op.itemIds) ? op.itemIds : []).filter((id) => id !== message.id);
+      if (remaining.length > 0) nextOps[key] = Object.assign({}, op, { itemIds: remaining });
+    }
+    downloadOperations = nextOps;
+    persistAll();
     updateBadge();
     sendResponse({ success: true });
     return true;
@@ -1121,7 +1615,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.action === 'clearImages') {
     collectedImages = [];
-    chrome.storage.local.set({ collectedImages: [] });
+    downloadOperations = {};
+    persistAll();
     updateBadge();
     sendResponse({ success: true });
     return true;
@@ -1341,6 +1836,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  return true;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  let responded = false;
+  const safeRespond = (response) => {
+    if (responded) return;
+    responded = true;
+    try { sendResponse(response); } catch {}
+  };
+  stateReady.then(() => {
+    Promise.resolve(handleMessage(message, sender, safeRespond)).catch((err) => {
+      console.error('[Media Collector] Background message handler failed:', err);
+      safeRespond({ success: false, reason: String(err && err.message ? err.message : err) });
+    });
+  }).catch((err) => {
+    console.error('[Media Collector] Background state initialization failed:', err);
+    safeRespond({ success: false, reason: 'background state unavailable' });
+  });
   return true;
 });
 

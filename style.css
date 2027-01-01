@@ -33,60 +33,11 @@
 }
 
 /* ============================================
-   VIDEO COLLECT OVERLAY BUTTON
+   VIDEO ACTIONS OVERLAY
+   The overlay is rendered inside a shadow root host mounted next to the
+   target <video> in its local container. Styles live in content.js so the
+   host participates in the page's local stacking context (no global z-index).
    ============================================ */
-.mc-video-collect-btn {
-  position: fixed !important;
-  z-index: 2147483646 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  height: 30px !important;
-  padding: 0 11px !important;
-  border-radius: 8px !important;
-  background: rgba(8, 9, 12, 0.72) !important;
-  backdrop-filter: blur(16px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(16px) saturate(150%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.14) !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
-  color: #f4f4f6 !important;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-  font-size: 11.5px !important;
-  font-weight: 600 !important;
-  line-height: 1 !important;
-  cursor: pointer !important;
-  opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-  transition:
-    opacity 100ms ease-out,
-    visibility 0s 100ms,
-    border-color 100ms ease-out,
-    background 100ms ease-out !important;
-}
-
-.mc-video-collect-btn.visible {
-  opacity: 1 !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-  transition:
-    opacity 100ms ease-out,
-    visibility 0s,
-    border-color 100ms ease-out,
-    background 100ms ease-out !important;
-}
-
-.mc-video-collect-btn:hover {
-  background: rgba(17, 18, 21, 0.9) !important;
-  border-color: rgba(217, 119, 6, 0.65) !important;
-  color: #fbbf24 !important;
-}
-
-.mc-video-collect-btn.success {
-  background: rgba(220, 38, 38, 0.25) !important;
-  border-color: rgba(239, 68, 68, 0.8) !important;
-  color: #fca5a5 !important;
-}
 
 /* ---- Base Container ---- */
 #img-collector-container {
@@ -363,12 +314,6 @@
   transition: color 0.2s ease !important;
 }
 /* Identity resolution feedback */
-.mc-video-collect-btn.error {
-  background: rgba(127, 29, 29, 0.92) !important;
-  border-color: rgba(239, 68, 68, 0.75) !important;
-  color: #fecaca !important;
-}
-
 #mc-identity-status {
   position: fixed;
   right: 18px;

@@ -22,7 +22,7 @@
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["lib/media-identity-resolver.js", "lib/media-identity-dom.js", "content.js"],
+      "js": ["lib/media-identity-resolver.js", "lib/media-identity-dom.js", "lib/overlay-geometry.js", "content.js"],
       "css": ["style.css"]
     }
   ],

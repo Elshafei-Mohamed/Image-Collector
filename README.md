@@ -78,14 +78,14 @@ Critical: Distinguish between implemented, automated-tested, manually tested, an
 
 | Platform        | Implemented | Automated Tests | Manual Testing / Current Status |
 | --------------- | ----------- | --------------- | ------------------------------- |
-| **Instagram**   | Yes | Yes — Node/DOM fixtures, page-injected browser fixtures, real unpacked-Edge extension fixtures | **Manually tested and currently reliable in the tested scenarios — estimated confidence approximately 90%.** Home Feed overlay placement, protected native controls, dedicated Reel top-right, carousel drag, and Home Feed identity association are covered by real-browser regression fixtures. Untested: other live layouts/DOM variants, account-specific UI changes, and full platform coverage. |
-| **Facebook**    | Yes | Yes — Node/DOM fixtures, page-injected browser fixtures, real unpacked-Edge extension fixtures | **Manually tested and currently reliable in the tested scenarios — estimated confidence approximately 90%.** Home Feed identity association, overlay placement (top-right preserved), and Reels fixtures pass. Untested: other live feed/reel variants and platform DOM drift. |
-| **TikTok**      | Yes — ladder extraction, signed-URL re-resolution | Yes — synthetic extractor fixtures | **Manual testing currently fails:** `No reliable video identity found for the selected element.` Identity association/extraction on live pages remains unresolved; automated extractor tests are not live verification. |
-| **Threads**     | Yes — reuses Instagram adapter patterns | Yes — synthetic extractor fixtures | **Manual testing currently fails:** `No reliable video identity found for the selected element.` Live DOM/identity association remains unresolved. |
-| **LinkedIn**    | Yes — DOM data-sources, API adaptiveStreams | Yes — synthetic extractor fixtures | **Manual testing currently fails:** `No reliable video identity found for the selected element.` Live DOM/identity association remains unresolved. |
-| **X / Twitter** | Yes — HLS master, mp4 fallback | Yes — synthetic extractor fixtures | **Manual testing currently reports:** `Conflicting video identity evidence - refusing to collect the wrong video.` The safety refusal works, but live video-to-post identity association is unresolved. |
-| **Pinterest**   | Yes — progressive MP4 preference over HLS | Yes — synthetic extractor fixtures | **Not fully tested / interaction blocked in manual testing:** an overlay/layer appears to obstruct the toolbar buttons, making hover and interaction difficult. Overlay obstruction must be investigated before identity resolution can be fully evaluated. |
-| **Reddit**      | Yes — DASH manifest, has_audio handling, crosspost unwrapping | Yes — synthetic extractor fixtures | Prior manual testing reported video collection worked normally; not part of the current five-platform failure set. |
+| **Instagram**   | Yes | Yes - Node/DOM fixtures, page-injected browser fixtures, real unpacked-Edge extension fixtures | **Manually tested and currently reliable in the tested scenarios - estimated confidence approximately 90%.** Home Feed overlay placement, protected native controls, dedicated Reel top-right, carousel drag, and Home Feed identity association are covered by real-browser regression fixtures. Untested: other live layouts/DOM variants, account-specific UI changes, and full platform coverage. |
+| **Facebook**    | Yes | Yes - Node/DOM fixtures, page-injected browser fixtures, real unpacked-Edge extension fixtures | **Manually tested and currently reliable in the tested scenarios - estimated confidence approximately 90%.** Home Feed identity association, overlay placement (top-right preserved), and Reels fixtures pass. Untested: other live feed/reel variants and platform DOM drift. |
+| **TikTok**      | Yes - ladder extraction, signed-URL re-resolution | Yes - synthetic extractor fixtures + controlled Edge repro (xgplayer-container id evidence) | **PARTIAL.** Original failure root cause fixed in code (feed/player `xgplayer-container-<awemeId>` / `data-aweme-id` DOM identity evidence). Controlled Edge repro resolves the reported case. **No live authenticated TikTok manual verification in this session (BLOCKED).** |
+| **Threads**     | Yes - reuses Instagram adapter patterns | Yes - synthetic extractor fixtures + controlled Edge repro (`/ajax/` ingestion, username-aware permalink refresh) | **PARTIAL.** Original failure root cause fixed in code. Controlled Edge repro resolves the reported case. **No live authenticated Threads manual verification in this session (BLOCKED).** |
+| **LinkedIn**    | Yes - DOM data-sources, API adaptiveStreams/progressiveStreams | Yes - synthetic extractor fixtures + controlled Edge repro (progressive MP4 DOM/JSON) | **PARTIAL.** Original failure root cause fixed in code (progressive MP4 `data-sources`/`progressiveStreams` + asset-id association; existing HLS preserved). Controlled Edge repro resolves the reported case. **No live authenticated LinkedIn manual verification in this session (BLOCKED).** |
+| **X / Twitter** | Yes - HLS master, mp4 fallback | Yes - synthetic extractor fixtures + controlled Edge repro (quoted-tweet false conflict) | **PARTIAL.** Original false-conflict root cause fixed in code (quoted-tweet nested-article status links excluded from outer tweet evidence; genuine conflicts still refused). Controlled Edge repro resolves the reported case. **No live authenticated X manual verification in this session (BLOCKED).** |
+| **Pinterest**   | Yes - progressive MP4 preference over HLS | Yes - synthetic extractor fixtures + controlled closeup repro | **BLOCKED/PARTIAL.** Logged-out overlay obstruction was live-diagnosed in Edge: a full-viewport Pinterest auth modal/scrim sits above the page and is treated as fixed page chrome, so overlay hover/click is intentionally blocked (no z-index escalation applied). Closeup identity path remains intact in controlled tests; **logged-in/manual Pinterest verification is BLOCKED (no account).** |
+| **Reddit**      | Yes - DASH manifest, has_audio handling, crosspost unwrapping | Yes - synthetic extractor fixtures | Prior manual testing reported video collection worked normally; not part of the current five-platform failure set. |
 
 **Testing-evidence definitions:**
 
@@ -94,17 +94,18 @@ Critical: Distinguish between implemented, automated-tested, manually tested, an
 - **Untested** = no live-platform verification has been completed for that scenario/platform.
 - No platform is claimed 100% reliable. Live-site DOM/markup changes and untested page variants remain external risks.
 
-**Current manual test results (project owner):**
+**Current manual test results (project owner / this session):**
 
-- **Facebook:** Reliable in tested scenarios (~90% estimated confidence)
-- **Instagram:** Reliable in tested scenarios (~90% estimated confidence)
-- **Reddit:** Video collection worked normally
-- **TikTok:** `No reliable video identity found for the selected element.`
-- **Threads:** `No reliable video identity found for the selected element.`
-- **LinkedIn:** `No reliable video identity found for the selected element.`
-- **X (Twitter):** `Conflicting video identity evidence - refusing to collect the wrong video.`
-- **Pinterest:** Not fully tested because an overlay/layer appears to obstruct the toolbar buttons, making hover and interaction difficult.
+- **Facebook:** Reliable in tested scenarios (~90% estimated confidence) - unchanged from Phase 1 manual testing.
+- **Instagram:** Reliable in tested scenarios (~90% estimated confidence) - unchanged from Phase 1 manual testing.
+- **Reddit:** Video collection worked normally (prior manual report) - unchanged.
+- **TikTok:** Original manual failure reproduced by controlled evidence; code fix applied; live authenticated manual verification **BLOCKED** this session.
+- **Threads:** Original manual failure reproduced by controlled evidence; code fix applied; live authenticated manual verification **BLOCKED** this session.
+- **LinkedIn:** Original manual failure reproduced by controlled evidence; code fix applied; live authenticated manual verification **BLOCKED** this session.
+- **X (Twitter):** Original manual conflict reproduced by controlled evidence; code fix applied; live authenticated manual verification **BLOCKED** this session.
+- **Pinterest:** Overlay obstruction root-caused live (logged-out auth modal/scrim blocks interaction by design). Logged-in/manual verification **BLOCKED** this session.
 
+See docs/PLATFORM_VIDEO_COLLECTION_INVESTIGATION.md for per-platform evidence, root causes, external references, and verification limits.
 ## Media Identity Resolution Architecture
 
 ### Core Philosophy

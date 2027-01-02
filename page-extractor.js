@@ -1008,43 +1008,111 @@
     return next;
   }
 
+  function linkedinAssetIdFromUrl(url) {
+    const m = String(url || '').match(/\/(?:vid|image|document)\/(?:v\d+\/)?([A-Za-z0-9_-]{10,})\//);
+    return m ? m[1] : null;
+  }
+
+  function linkedinProgressiveVariants(obj) {
+    const out = [];
+    const seen = new Set();
+    const pushVariant = (url, meta) => {
+      const clean = String(url || '').replace(/\\u0026/gi, '&').replace(/&amp;/g, '&').replace(/\\\//g, '/');
+      if (!/^https?:\/\//i.test(clean)) return;
+      if (!/\.mp4(?:[?#]|$)/i.test(clean) && !/dms\.licdn\.com/i.test(clean)) return;
+      if (seen.has(clean)) return;
+      seen.add(clean);
+      const height = Number(meta && meta.height) || Number((clean.match(/mp4-(\d{3,4})p/i) || [])[1]) || 0;
+      const width = Number(meta && meta.width) || 0;
+      const bitrate = Number(meta && meta.bitrate) || 0;
+      out.push({
+        url: clean,
+        label: height ? `${height}p` : 'MP4',
+        width,
+        height,
+        bitrate,
+        streamType: 'progressive',
+        isDash: false,
+        hasAudio: true,
+        audioUrl: null,
+        quality: height ? `${height}p` : 'MP4'
+      });
+    };
+
+    const streams = Array.isArray(obj && obj.progressiveStreams) ? obj.progressiveStreams : [];
+    for (const s of streams) {
+      if (!s || typeof s !== 'object') continue;
+      const mediaType = String(s.mediaType || s.mimeType || s.type || '').toLowerCase();
+      if (mediaType && !mediaType.includes('mp4') && !mediaType.includes('video')) continue;
+      const locs = Array.isArray(s.streamingLocations) ? s.streamingLocations : [];
+      for (const loc of locs) {
+        const url = typeof loc === 'string' ? loc : (loc && (loc.url || loc.src));
+        if (url) pushVariant(url, s);
+      }
+      if (typeof s.url === 'string') pushVariant(s.url, s);
+    }
+
+    // Some payloads expose a single progressive URL directly.
+    for (const key of ['progressiveUrl', 'progressiveDownloadUrl', 'downloadUrl', 'mp4Url']) {
+      const v = obj && obj[key];
+      if (typeof v === 'string') pushVariant(v, obj);
+    }
+
+    // Dedup by URL done; sort highest quality first for deterministic selection.
+    out.sort((a, b) => (b.height - a.height) || (b.bitrate - a.bitrate) || (a.url < b.url ? -1 : 1));
+    return out;
+  }
+
   function buildLinkedInRecordFromObject(obj, ctx) {
     const m3u8s = [];
     extractM3u8Strings(obj, m3u8s, new Set(), 0);
     const unique = [...new Set(m3u8s)];
-    if (unique.length === 0) return null;
     // Deterministic: prefer URLs that look like master manifests, else first.
     unique.sort((a, b) => {
       const score = (u) => (/master|manifest|playlist/i.test(u) ? 2 : 0) + (u.length < 500 ? 1 : 0);
       return score(b) - score(a) || (a < b ? -1 : 1);
     });
-    const id = ctx.linkedinId || (ctx.linkedinUrn ? ctx.linkedinUrn.match(/(\d+)/)?.[1] : null);
+
+    const progressive = linkedinProgressiveVariants(obj);
+    const hasHls = unique.length > 0;
+    const variants = hasHls
+      ? unique.slice(0, 5).map((url, i) => ({
+        url,
+        label: i === 0 ? 'HLS' : `HLS ${i + 1}`,
+        streamType: 'hls',
+        isDash: false,
+        hasAudio: true,
+        audioUrl: null,
+        quality: 'HLS'
+      }))
+      : progressive.slice(0, 8);
+
+    if (variants.length === 0) return null;
+
+    // Identity: prefer activity/post id from context, then asset id from stream/poster URL.
+    const assetId = linkedinAssetIdFromUrl(progressive[0]?.url || unique[0] || '')
+      || linkedinAssetIdFromUrl(obj.thumbnailUrl || obj.thumbnail || obj.posterUrl || '')
+      || (typeof obj.entityUrn === 'string' ? (obj.entityUrn.match(/digitalmediaAsset[:\-]([A-Za-z0-9_-]+)/i) || [])[1] : null);
+    const id = ctx.linkedinId || (ctx.linkedinUrn ? ctx.linkedinUrn.match(/(\d+)/)?.[1] : null) || assetId;
     if (!id) return null;
 
-    const variants = unique.slice(0, 5).map((url, i) => ({
-      url,
-      label: i === 0 ? 'HLS' : `HLS ${i + 1}`,
-      streamType: 'hls',
-      isDash: false,
-      hasAudio: true,
-      audioUrl: null,
-      quality: 'HLS'
-    }));
+    const best = variants[0] || {};
+    const quality = best.label || (hasHls ? 'HLS' : 'MP4');
     const rec = finalizeRecord({
       platform: 'linkedin',
       assetId: String(id),
       identityId: String(id),
-      postId: String(id),
-      mediaId: String(id),
+      postId: ctx.linkedinId ? String(ctx.linkedinId) : (id ? String(id) : null),
+      mediaId: assetId ? String(assetId) : String(id),
       poster: obj.thumbnailUrl || obj.thumbnail || obj.posterUrl || null,
       duration: normalizeDuration(obj.duration || obj.videoDuration),
-      quality: 'HLS',
+      quality,
       source: location.hostname,
-      permalink: `https://www.linkedin.com/feed/update/urn:li:activity:${id}/`,
-      extractedBy: 'linkedin-data',
+      permalink: ctx.linkedinId ? `https://www.linkedin.com/feed/update/urn:li:activity:${ctx.linkedinId}/` : (assetId ? `https://www.linkedin.com/feed/update/urn:li:digitalmediaAsset:${assetId}/` : location.href),
+      extractedBy: hasHls ? 'linkedin-data' : 'linkedin-progressive',
       requiresPageContext: true
     }, variants);
-    if (rec) putRecord([id, ctx.linkedinUrn, `activity:${id}`], rec);
+    if (rec) putRecord([id, ctx.linkedinUrn, ctx.linkedinId ? `activity:${ctx.linkedinId}` : null, assetId], rec);
     return rec;
   }
 
@@ -1083,16 +1151,51 @@
       if (!el || !el.getAttribute) return;
       const attrs = ['data-sources', 'data-src', 'data-video-sources', 'data-adaptive-streams', 'data-video', 'data-playback-url', 'data-hls-url'];
       for (const a of attrs) {
-        const val = el.getAttribute(a);
-        if (!val) continue;
+        const raw = el.getAttribute(a);
+        if (!raw) continue;
+        const val = String(raw).replace(/&amp;/g, '&');
+
+        // 1) HLS URLs (existing behavior).
         if (val.includes('.m3u8')) {
           const matches = val.match(/https?:\/\/[^\s"'<>]+?\.m3u8[^\s"'<>]*/gi);
-          if (matches) matches.forEach((u) => out.push(u.replace(/\\u0026/gi, '&').replace(/&amp;/g, '&')));
-          // JSON attribute with relative/escaped URLs
-          if (matches.length === 0) {
+          if (matches) matches.forEach((u) => out.push({ url: u.replace(/\\u0026/gi, '&'), kind: 'hls' }));
+          if (!matches || matches.length === 0) {
             const escaped = val.match(/https?:\\?\/\\?\/[^\s"'<>]+?\.m3u8[^\s"'<>]*/gi);
-            if (escaped) escaped.forEach((u) => out.push(u.replace(/\\\//g, '/').replace(/\\u0026/gi, '&')));
+            if (escaped) escaped.forEach((u) => out.push({ url: u.replace(/\\\//g, '/').replace(/\\u0026/gi, '&'), kind: 'hls' }));
           }
+        }
+
+        // 2) Progressive MP4 URLs. LinkedIn data-sources is commonly JSON:
+        //    [{"src":"https://dms.licdn.com/.../mp4-720p-...mp4","type":"video/mp4"}]
+        const pushMp4 = (url, meta) => {
+          const clean = String(url || '').replace(/\\u0026/gi, '&').replace(/&amp;/g, '&').replace(/\\\//g, '/');
+          if (!/^https?:\/\//i.test(clean)) return;
+          if (!/\.mp4(?:[?#]|$)/i.test(clean) && !/dms\.licdn\.com\/.*\/vid\//i.test(clean)) return;
+          out.push({ url: clean, kind: 'mp4', width: meta && meta.width, height: meta && meta.height, bitrate: meta && (meta.bitrate || meta.bitRate) });
+        };
+
+        if (val.trim().startsWith('[') || val.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(val);
+            const items = Array.isArray(parsed) ? parsed : [parsed];
+            for (const item of items) {
+              if (!item) continue;
+              if (typeof item === 'string') { pushMp4(item, null); continue; }
+              const src = item.src || item.url || (item.data && (item.data.src || item.data.url));
+              const type = String(item.type || item.mediaType || item.mimeType || '').toLowerCase();
+              if (src && (!type || type.includes('mp4') || type.includes('video') || /\.mp4/i.test(String(src)))) {
+                pushMp4(src, item);
+              }
+            }
+            continue;
+          } catch {
+            // Fall through to regex extraction.
+          }
+        }
+
+        if (/\.mp4(?:[?#"']|$)/i.test(val) || /dms\.licdn\.com\/.*\/vid\//i.test(val)) {
+          const mp4s = val.match(/https?:[^"'\s<>]+?\.mp4[^"'\s<>]*/gi) || [];
+          mp4s.forEach((u) => pushMp4(u, null));
         }
       }
     };
@@ -1100,37 +1203,68 @@
     for (const container of containers) {
       const ident = linkFromContainer(container);
       if (!ident) continue;
-      const urls = [];
-      if (container.tagName === 'VIDEO') extractUrlsFromAttrs(container, urls);
+      const found = [];
+      if (container.tagName === 'VIDEO') extractUrlsFromAttrs(container, found);
       container.querySelectorAll?.('video').forEach((v) => {
-        extractUrlsFromAttrs(v, urls);
+        extractUrlsFromAttrs(v, found);
         let p = v.parentElement;
-        for (let i = 0; i < 4 && p; i++) { extractUrlsFromAttrs(p, urls); p = p.parentElement; }
+        for (let i = 0; i < 4 && p; i++) { extractUrlsFromAttrs(p, found); p = p.parentElement; }
       });
-      extractUrlsFromAttrs(container, urls);
-      if (urls.length === 0) continue;
-      const unique = [...new Set(urls)];
-      const variants = unique.map((url, i) => ({
-        url,
-        label: i === 0 ? 'HLS' : `HLS ${i + 1}`,
-        streamType: 'hls',
-        isDash: false,
-        hasAudio: true,
-        audioUrl: null,
-        quality: 'HLS'
-      }));
+      extractUrlsFromAttrs(container, found);
+      if (found.length === 0) continue;
+
+      const seenUrls = new Set();
+      const deduped = [];
+      for (const item of found) {
+        const key = String(item.url || '');
+        if (!key || seenUrls.has(key)) continue;
+        seenUrls.add(key);
+        deduped.push(item);
+      }
+
+      const hls = deduped.filter((x) => x.kind === 'hls');
+      const mp4s = deduped.filter((x) => x.kind === 'mp4');
+      const useHls = hls.length > 0;
+      const variants = useHls
+        ? hls.map((x, i) => ({
+          url: x.url,
+          label: i === 0 ? 'HLS' : `HLS ${i + 1}`,
+          streamType: 'hls',
+          isDash: false,
+          hasAudio: true,
+          audioUrl: null,
+          quality: 'HLS'
+        }))
+        : mp4s.map((x) => {
+          const height = Number(x.height) || Number((String(x.url).match(/mp4-(\d{3,4})p/i) || [])[1]) || 0;
+          return {
+            url: x.url,
+            label: height ? `${height}p` : 'MP4',
+            width: Number(x.width) || 0,
+            height,
+            bitrate: Number(x.bitrate) || 0,
+            streamType: 'progressive',
+            isDash: false,
+            hasAudio: true,
+            audioUrl: null,
+            quality: height ? `${height}p` : 'MP4'
+          };
+        }).sort((a, b) => (b.height - a.height) || (b.bitrate - a.bitrate));
+
+      if (variants.length === 0) continue;
+      const assetId = linkedinAssetIdFromUrl(variants[0].url);
       const rec = finalizeRecord({
         platform: 'linkedin',
-        assetId: ident.id,
-        identityId: ident.id,
-        postId: ident.id,
-        mediaId: ident.id,
+        assetId: String(ident.id),
+        identityId: String(ident.id),
+        postId: String(ident.id),
+        mediaId: assetId ? String(assetId) : String(ident.id),
         source: location.hostname,
         permalink: `https://www.linkedin.com/feed/update/urn:li:activity:${ident.id}/`,
-        extractedBy: 'linkedin-dom-sources',
+        extractedBy: useHls ? 'linkedin-dom-sources' : 'linkedin-dom-progressive',
         requiresPageContext: true
       }, variants);
-      if (rec) putRecord([ident.id, ident.urn, `activity:${ident.id}`], rec);
+      if (rec) putRecord([ident.id, ident.urn, `activity:${ident.id}`, assetId], rec);
     }
   }
 
@@ -1388,8 +1522,10 @@
     switch (PLATFORM) {
       case 'instagram':
       case 'facebook':
-      case 'threads':
         return /graphql|\/api\/|\.json/i.test(u);
+      case 'threads':
+        // Threads delivers post media JSON via /ajax/... fetches as well.
+        return /graphql|\/api\/|\.json|\/ajax\//i.test(u);
       case 'x':
         return /graphql|\/i\/api\/|\/1\.1\//i.test(u);
       case 'tiktok':
@@ -1450,9 +1586,25 @@
       } else if (platform === 'threads') {
         const urls = [];
         if (record?.permalink) urls.push(record.permalink);
-        if (location.href.includes(sid)) urls.push(location.href);
-        else if (sid) urls.push(`https://www.threads.net/post/${sid}`);
-        for (const u of [...new Set(urls)]) {
+        if (sid && String(location.href || '').includes(sid)) urls.push(location.href);
+        if (sid) {
+          // Prefer the real Threads permalink shape: /@<user>/post/<code>.
+          // The old /post/<code> shape is not a stable permalink.
+          try {
+            const anchors = Array.from(document.querySelectorAll(`a[href*="/post/${sid}"]`));
+            for (const a of anchors) {
+              const href = a.getAttribute('href') || a.href || '';
+              const m = href.match(/\/@[^/?#]+\/post\/([A-Za-z0-9_-]+)/);
+              if (m && m[1] === sid) {
+                const abs = new URL(href, location.origin).toString();
+                urls.push(abs);
+              }
+            }
+          } catch {}
+          // Last-resort fallback (legacy shape) only if nothing else works.
+          urls.push(`https://www.threads.net/post/${sid}`);
+        }
+        for (const u of [...new Set(urls.filter(Boolean))]) {
           const r = await pageFetchRaw(u);
           if (r && r.ok && r.text && hasRelevantKeywords(r.text)) {
             ingestHtml(r.text);

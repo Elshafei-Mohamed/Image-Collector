@@ -1134,10 +1134,12 @@ function domLinkEvidence(container, patterns, options = {}) {
   const seen = new Set();
   if (!container || !container.querySelectorAll) return out;
   const links = container.tagName === 'A' ? [container] : Array.from(container.querySelectorAll('a[href]'));
+  const filterLink = typeof options.filterLink === 'function' ? options.filterLink : null;
   const matches = [];
   for (const a of links) {
     const href = a.getAttribute('href') || '';
     if (!href || href.startsWith('javascript:')) continue;
+    if (filterLink && !filterLink(a, href)) continue;
     for (const p of patterns) {
       let id = null;
       let kind = p.kind;
@@ -1346,15 +1348,57 @@ const PLATFORM_DOM_ADAPTERS = {
   },
   tiktok: {
     containerSelectors: ['article', '[data-e2e="recommend-list-item-container"]', '[data-e2e="user-post-item"]', '[data-e2e="browse-video"]', 'li'],
-    extractFromAttributes(el) {
-      return domAttrEvidence(el, [
+    extractFromAttributes(el, video) {
+      const out = domAttrEvidence(el, [
         { attr: 'data-video-id', kind: 'media', regex: /^(\d{6,})$/ },
-        { attr: 'data-item-id', kind: 'media', regex: /^(\d{6,})$/ }
+        { attr: 'data-item-id', kind: 'media', regex: /^(\d{6,})$/ },
+        { attr: 'data-aweme-id', kind: 'media', regex: /^(\d{6,})$/ }
       ]);
+      // TikTok mounts the feed player on a container whose element id embeds the
+      // aweme id (e.g. id="xgplayer-container-7234567890123456789"). This is a
+      // structural id (same signal used by open-source TikTok downloaders), not
+      // a class-name selector, so it degrades gracefully when absent.
+      const checkId = (node) => {
+        const idAttr = node && node.id ? String(node.id) : '';
+        const m = idAttr.match(/^xgplayer-container-(\d{6,})$/);
+        if (m && !out.some((ev) => ev.id === m[1])) {
+          out.push({ id: m[1], kind: 'media', attribute: 'id', confidence: 'strong' });
+        }
+      };
+      const checkAwemeAttr = (node) => {
+        const aweme = node && node.getAttribute && node.getAttribute('data-aweme-id');
+        if (aweme && /^(\d{6,})$/.test(aweme) && !out.some((ev) => ev.id === aweme)) {
+          out.push({ id: aweme, kind: 'media', attribute: 'data-aweme-id', confidence: 'strong' });
+        }
+      };
+      checkId(el);
+      checkAwemeAttr(el);
+      // The player container can sit between the <video> and the logical feed
+      // card container, so walk a small ancestor chain from the inspected node.
+      try {
+        let p = el && el.parentElement;
+        for (let i = 0; i < 6 && p; i++) {
+          checkId(p);
+          checkAwemeAttr(p);
+          p = p.parentElement;
+        }
+      } catch {}
+      // Also inspect descendants (scoped to this container only).
+      try {
+        if (el && el.querySelectorAll) {
+          const nodes = el.querySelectorAll('[id^="xgplayer-container-"], [data-aweme-id]');
+          for (const node of nodes) {
+            checkId(node);
+            checkAwemeAttr(node);
+          }
+        }
+      } catch {}
+      return out;
     },
     extractFromLinks(container) {
       return domLinkEvidence(container, [
-        { regex: /\/video\/(\d+)/, kind: 'media' }
+        { regex: /\/video\/(\d+)/, kind: 'media' },
+        { regex: /\/photo\/(\d+)/, kind: 'media' }
       ]);
     },
     pageUrlIdentity(href) {
@@ -1372,10 +1416,32 @@ const PLATFORM_DOM_ADAPTERS = {
         { attr: 'data-video-id', kind: 'media', regex: /^(\d{6,})$/ }
       ]);
     },
-    extractFromLinks(container) {
-      return domLinkEvidence(container, [
+    extractFromLinks(container, video) {
+      const patterns = [
         { regex: /\/status\/(\d+)/, kind: 'post' }
-      ]);
+      ];
+      // Quoted tweets render as a nested <article> inside the outer tweet, and
+      // their permalink links must not become identity evidence for the outer
+      // tweet's video (they belong to the quoted tweet instead). Only accept
+      // links whose own tweet article is the container (or contains it).
+      const ownTweet = container || null;
+      return domLinkEvidence(container, patterns, {
+        video,
+        filterLink: (a) => {
+          try {
+            const owner = a.closest('article, [data-testid="tweet"]');
+            if (!owner || !ownTweet) return true;
+            if (owner === ownTweet) return true;
+            // The link's tweet contains the selected video's tweet container
+            // (e.g. video sits in the quoted tweet): the link still applies.
+            if (owner.contains(ownTweet)) return true;
+            // A nested quoted-tweet article inside our own container: skip.
+            return !ownTweet.contains(owner);
+          } catch {
+            return true;
+          }
+        }
+      });
     },
     pageUrlIdentity(href) {
       const m = String(href || '').match(/\/status\/(\d+)/);
